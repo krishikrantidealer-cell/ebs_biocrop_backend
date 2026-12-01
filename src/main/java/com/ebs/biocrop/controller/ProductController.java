@@ -78,9 +78,6 @@ public class ProductController {
                             String lower = name.toLowerCase();
                             boolean isOurBrand = lower.contains("ebs") || lower.contains("essential bio");
                             String logo = u.getShopImage() != null ? u.getShopImage().trim() : "";
-                            if (imageStorage != null && !logo.isBlank() && !logo.startsWith("http")) {
-                                logo = imageStorage.resolvePublicUrl(logo);
-                            }
                             Map<String, Object> item = new java.util.LinkedHashMap<>();
                             item.put("id", u.getId());
                             item.put("name", name);
