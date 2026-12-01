@@ -5,6 +5,9 @@ import com.ebs.biocrop.dto.response.ApiResponse;
 import com.ebs.biocrop.dto.response.PagedResponse;
 import com.ebs.biocrop.dto.response.PublicProductResponse;
 import com.ebs.biocrop.entity.Product;
+import com.ebs.biocrop.entity.User;
+import com.ebs.biocrop.entity.enums.UserRole;
+import com.ebs.biocrop.repository.UserRepository;
 import com.ebs.biocrop.service.GcsImageStorageService;
 import com.ebs.biocrop.service.ProductCatalogService;
 import com.ebs.biocrop.service.RedisJsonCache;
@@ -35,15 +38,17 @@ public class ProductController {
     private final GcsImageStorageService imageStorage;
     private final RedisJsonCache redisCache;
     private final SellerShopNameLookup sellerNames;
+    private final UserRepository userRepository;
     private final TypeFactory typeFactory;
 
     public ProductController(ProductCatalogService productCatalog, GcsImageStorageService imageStorage,
                              RedisJsonCache redisCache, SellerShopNameLookup sellerNames,
-                             ObjectMapper objectMapper) {
+                             UserRepository userRepository, ObjectMapper objectMapper) {
         this.productCatalog = productCatalog;
         this.imageStorage = imageStorage;
         this.redisCache = redisCache;
         this.sellerNames = sellerNames;
+        this.userRepository = userRepository;
         this.typeFactory = objectMapper.getTypeFactory();
     }
 
@@ -57,6 +62,43 @@ public class ProductController {
         int resolvedSize = PageRequestSupport.resolvePageSize(page, size);
         return pageResponse("list|page=" + resolvedPage + "|size=" + resolvedSize,
                 () -> productCatalog.listPublic(resolvedPage, resolvedSize), "Products retrieved successfully");
+    }
+
+    // List public partner brands from active sellers (with their uploaded logos).
+    @GetMapping("/brands")
+    @Operation(summary = "List public partner brands with logos")
+    public ResponseEntity<ApiResponse<List<Map<String, Object>>>> getPartnerBrands() {
+        JavaType listType = typeFactory.constructCollectionType(List.class,
+                typeFactory.constructMapType(Map.class, String.class, Object.class));
+        List<Map<String, Object>> brands = redisCache.getOrLoad("public-brands", "all", listType,
+                Duration.ofSeconds(60), () -> userRepository.findActiveByRole(UserRole.ROLE_SELLER).stream()
+                        .filter(u -> u.getShopName() != null && !u.getShopName().isBlank())
+                        .map(u -> {
+                            String name = u.getShopName().trim();
+                            String lower = name.toLowerCase();
+                            boolean isOurBrand = lower.contains("ebs") || lower.contains("essential bio");
+                            String logo = u.getShopImage() != null ? u.getShopImage().trim() : "";
+                            if (imageStorage != null && !logo.isBlank() && !logo.startsWith("http")) {
+                                logo = imageStorage.resolvePublicUrl(logo);
+                            }
+                            Map<String, Object> item = new java.util.LinkedHashMap<>();
+                            item.put("id", u.getId());
+                            item.put("name", name);
+                            item.put("logoUrl", logo);
+                            item.put("sellerCode", u.getSellerCode() != null ? u.getSellerCode() : "");
+                            item.put("isOurBrand", isOurBrand);
+                            return item;
+                        })
+                        .sorted((a, b) -> {
+                            boolean aHasLogo = !((String) a.get("logoUrl")).isBlank();
+                            boolean bHasLogo = !((String) b.get("logoUrl")).isBlank();
+                            if (aHasLogo != bHasLogo) return aHasLogo ? -1 : 1;
+                            return ((String) a.get("name")).compareToIgnoreCase((String) b.get("name"));
+                        })
+                        .toList());
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.maxAge(Duration.ofSeconds(60)))
+                .body(ApiResponse.ok("Partner brands retrieved successfully", brands));
     }
 
     // Get available product details.
