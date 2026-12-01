@@ -17,6 +17,7 @@ import com.ebs.biocrop.service.ProductCollectionService;
 import com.ebs.biocrop.service.RedisJsonCache;
 import org.bson.types.ObjectId;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.data.mongodb.core.FindAndReplaceOptions;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
@@ -374,7 +375,7 @@ public class ProductCollectionServiceImpl implements ProductCollectionService {
 
     private CollectionResponse save(ProductCollection collection) {
         try {
-            ProductCollection saved = collections.save(collection);
+            final ProductCollection saved = persistCollection(collection);
             invalidatePublicCollectionsCache();
             CollectionResponse res = response(saved, false);
             CollectionResponse publicRes = !Boolean.FALSE.equals(saved.getIsActive()) ? response(saved, true) : null;
@@ -388,6 +389,20 @@ public class ProductCollectionServiceImpl implements ProductCollectionService {
         } catch (DuplicateKeyException duplicate) {
             throw new AppException("A collection with this slug already exists", HttpStatus.CONFLICT);
         }
+    }
+
+    private ProductCollection persistCollection(ProductCollection collection) {
+        if (collection.getId() != null && collection.getVersion() == null) {
+            // Legacy/seeded collections with __v == null would otherwise be treated as new inserts by @Version.
+            collection.setVersion(0);
+            Object idKey = ObjectId.isValid(collection.getId()) ? new ObjectId(collection.getId()) : collection.getId();
+            ProductCollection replaced = mongoTemplate.findAndReplace(
+                    Query.query(Criteria.where("_id").is(idKey)),
+                    collection,
+                    FindAndReplaceOptions.options().returnNew());
+            if (replaced != null) return replaced;
+        }
+        return collections.save(collection);
     }
 
     private void invalidatePublicCollectionsCache() {
