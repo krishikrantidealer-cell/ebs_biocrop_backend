@@ -651,21 +651,35 @@ public class FastrrCatalogController {
             return ResponseEntity.ok(Map.of("status", "IGNORED", "message", "No order found for AWB " + awb));
         }
         if (order.getSellerFulfillments() != null) {
-            boolean boundAwb = false;
+            boolean shipmentUpdated = false;
+            String rawTrackingUrl = firstNonBlankString(payload.get("tracking_url"), payload.get("trackingUrl"), payload.get("track_url"));
+            String resolvedTrackingUrl = rawTrackingUrl != null ? rawTrackingUrl : ("https://shiprocket.co/tracking/" + awb);
+            String rawEtd = firstNonBlankString(payload.get("etd"), payload.get("estimated_delivery_date"));
+            String rawCourier = firstNonBlankString(payload.get("courier_name"), payload.get("courier"));
             for (Order.SellerFulfillment f : order.getSellerFulfillments()) {
                 if (f.getShipments() == null) continue;
                 for (Order.Shipment s : f.getShipments()) {
                     if (s.getTrackingNumber() == null || s.getTrackingNumber().isBlank()) {
                         s.setTrackingNumber(awb);
-                        Object courierObj = payload.get("courier_name");
-                        if (courierObj != null && !String.valueOf(courierObj).isBlank()) {
-                            s.setCarrier(String.valueOf(courierObj).trim());
+                        shipmentUpdated = true;
+                    }
+                    if (awb.equals(s.getTrackingNumber())) {
+                        if (rawCourier != null && !rawCourier.equals(s.getCarrier())) {
+                            s.setCarrier(rawCourier);
+                            shipmentUpdated = true;
                         }
-                        boundAwb = true;
+                        if (s.getTrackingUrl() == null || s.getTrackingUrl().isBlank() || (rawTrackingUrl != null && !rawTrackingUrl.equals(s.getTrackingUrl()))) {
+                            s.setTrackingUrl(resolvedTrackingUrl);
+                            shipmentUpdated = true;
+                        }
+                        if (rawEtd != null && !rawEtd.equals(s.getEstimatedDeliveryDate())) {
+                            s.setEstimatedDeliveryDate(rawEtd);
+                            shipmentUpdated = true;
+                        }
                     }
                 }
             }
-            if (boundAwb) {
+            if (shipmentUpdated) {
                 mongoTemplate.save(order);
             }
         }
@@ -689,6 +703,16 @@ public class FastrrCatalogController {
         }
 
         return ResponseEntity.ok(Map.of("status", "IGNORED", "message", "No matching fulfillment shipment found for AWB " + awb));
+    }
+
+    private String firstNonBlankString(Object... values) {
+        if (values == null) return null;
+        for (Object value : values) {
+            if (value == null) continue;
+            String text = String.valueOf(value).trim();
+            if (!text.isBlank()) return text;
+        }
+        return null;
     }
 
     private int parseStatusId(Object value) {

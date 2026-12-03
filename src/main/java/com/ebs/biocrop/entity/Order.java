@@ -235,6 +235,8 @@ public class Order {
         @Field(write = Field.Write.ALWAYS) private String status = ShipmentStatus.PENDING.name();
         @Field(write = Field.Write.ALWAYS) private String carrier;
         @Field(write = Field.Write.ALWAYS) private String trackingNumber;
+        @Field(write = Field.Write.ALWAYS) private String trackingUrl;
+        @Field(write = Field.Write.ALWAYS) private String estimatedDeliveryDate;
         @Field(write = Field.Write.ALWAYS) private String labelReference;
         @Field(write = Field.Write.ALWAYS) private String labelObjectName;
         @Field(write = Field.Write.ALWAYS) private LocalDateTime labelCreatedAt;
@@ -272,6 +274,10 @@ public class Order {
         public void setCarrier(String value) { carrier = value; }
         public String getTrackingNumber() { return trackingNumber; }
         public void setTrackingNumber(String value) { trackingNumber = value; }
+        public String getTrackingUrl() { return trackingUrl; }
+        public void setTrackingUrl(String value) { trackingUrl = value; }
+        public String getEstimatedDeliveryDate() { return estimatedDeliveryDate; }
+        public void setEstimatedDeliveryDate(String value) { estimatedDeliveryDate = value; }
         public String getLabelReference() { return labelReference; }
         public void setLabelReference(String value) { labelReference = value; }
         public String getLabelObjectName() { return labelObjectName; }

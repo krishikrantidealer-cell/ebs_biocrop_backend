@@ -200,6 +200,7 @@ public class ShiprocketOrderService {
             shipment.setBookingReference("SR:" + result.shiprocketOrderId());
         }
         shipment.setTrackingNumber(result.awbCode());
+        shipment.setTrackingUrl("https://shiprocket.co/tracking/" + result.awbCode());
         shipment.setCarrier(hasText(result.courierName()) ? result.courierName() : "Shiprocket");
         shipment.setStatus("READY_FOR_PICKUP");
         shipment.setLastTrackingUpdateAt(LocalDateTime.now());
