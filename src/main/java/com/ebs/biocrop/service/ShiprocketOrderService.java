@@ -262,6 +262,30 @@ public class ShiprocketOrderService {
         );
     }
 
+    /** Background-syncs non-terminal orders that haven't been checked in the last 20 seconds. */
+    public void syncActiveOrdersAsync(List<Order> orders) {
+        if (!isConfigured() || orders == null || orders.isEmpty()) return;
+        List<String> ids = orders.stream()
+                .filter(o -> o != null && hasText(o.getId()))
+                .filter(o -> {
+                    String st = o.getOverallStatus();
+                    return !OrderStatus.DELIVERED.name().equalsIgnoreCase(st)
+                            && !OrderStatus.CANCELLED.name().equalsIgnoreCase(st)
+                            && !OrderStatus.RTO_DELIVERED.name().equalsIgnoreCase(st);
+                })
+                .map(Order::getId)
+                .limit(10)
+                .toList();
+        if (ids.isEmpty()) return;
+        CompletableFuture.runAsync(() -> {
+            for (String id : ids) {
+                try {
+                    orderRepository.findById(id).ifPresent(this::syncTrackingIfStale);
+                } catch (Exception ignored) {}
+            }
+        });
+    }
+
     /**
      * Lightweight live sync called when a customer opens/refreshes Order Detail.
      * Throttled to at most once every 20 seconds per order; skipped for terminal states.
@@ -324,6 +348,9 @@ public class ShiprocketOrderService {
                 String orderRaw = shiprocketService.getOrderDetails(srOrderId);
                 if (hasText(orderRaw)) {
                     JsonNode orderRoot = objectMapper.readTree(orderRaw);
+                    if (orderRoot.path("not_found").asBoolean(false)) {
+                        return markOrderCancelledFromShiprocket(order, sf, shipment);
+                    }
                     JsonNode orderData = orderRoot.path("data");
                     String srStatus = orderData.path("status").asText("").trim().toUpperCase(Locale.ROOT);
                     int srStatusCode = orderData.path("status_code").asInt(-1);

@@ -73,6 +73,9 @@ public class AdminOrderController {
         int resolvedPage = PageRequestSupport.resolvePageNumber(page);
         int resolvedSize = PageRequestSupport.resolvePageSize(page, size);
         Page<Order> result = orderQueries.listForAdmin(sellerId, resolvedPage, resolvedSize);
+        if (shiprocketOrderService != null && shiprocketOrderService.isConfigured()) {
+            shiprocketOrderService.syncActiveOrdersAsync(result.getContent());
+        }
         return ResponseEntity.ok(ApiResponse.ok("Admin orders retrieved",
                 PagedResponse.from(result, OrderResponse::forAdmin)));
     }

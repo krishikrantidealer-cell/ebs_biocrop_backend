@@ -81,6 +81,9 @@ public class CustomerOrderController {
         int resolvedPage = PageRequestSupport.resolvePageNumber(page);
         int resolvedSize = PageRequestSupport.resolvePageSize(page, size);
         Page<Order> result = orderQueries.listForCustomer(customer.getId(), resolvedPage, resolvedSize);
+        if (shiprocketOrderService != null && shiprocketOrderService.isConfigured()) {
+            shiprocketOrderService.syncActiveOrdersAsync(result.getContent());
+        }
         return ResponseEntity.ok(ApiResponse.ok("Customer orders retrieved",
                 PagedResponse.from(result, OrderResponse::forCustomer)));
     }

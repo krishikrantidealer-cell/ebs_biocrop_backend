@@ -737,6 +737,11 @@ public class ShiprocketServiceImpl implements ShiprocketService {
             if (response.statusCode() >= 200 && response.statusCode() < 300) {
                 return response.body();
             }
+            if (response.statusCode() == 404 && path.startsWith("/orders/show/")) {
+                log.info("Shiprocket order {} returned 404 (not found / cancelled)", path);
+                return "{\"not_found\":true}";
+            }
+            log.warn("Shiprocket GET {} returned [{}]: {}", path, response.statusCode(), response.body());
         } catch (Exception ex) {
             log.warn("Shiprocket GET {} failed: {}", path, ex.getMessage());
         }
