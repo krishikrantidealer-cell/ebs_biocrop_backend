@@ -87,6 +87,9 @@ public class FastrrCatalogController {
     @Autowired(required = false)
     private CategoryRepository categoryRepository;
 
+    @Autowired(required = false)
+    private com.ebs.biocrop.service.ShiprocketOrderService shiprocketOrderService;
+
     public FastrrCatalogController(ProductRepository productRepository,
                                    ProductCollectionRepository collectionRepository,
                                    GcsImageStorageService imageStorage,
@@ -623,14 +626,22 @@ public class FastrrCatalogController {
                 apiKey.getBytes(StandardCharsets.UTF_8))) {
             return ResponseEntity.status(401).body(Map.of("status", "UNAUTHORIZED", "message", "Invalid webhook token"));
         }
-        if (payload == null || payload.get("awb") == null || String.valueOf(payload.get("awb")).isBlank()) {
-            return ResponseEntity.badRequest().body(Map.of("status", "BAD_REQUEST", "message", "Missing awb in payload"));
+        if (payload == null || payload.isEmpty()) {
+            return ResponseEntity.badRequest().body(Map.of("status", "BAD_REQUEST", "message", "Empty webhook payload"));
         }
-        String awb = String.valueOf(payload.get("awb")).trim();
-        String currentStatus = String.valueOf(payload.getOrDefault("current_status", "")).trim().toUpperCase(Locale.ROOT);
+        String awb = firstNonBlankString(payload.get("awb"), payload.get("awb_code"));
+        String currentStatus = firstNonBlankString(
+                payload.get("current_status"),
+                payload.get("order_status"),
+                payload.get("shipment_status"));
+        String normalizedStatus = currentStatus == null ? "" : currentStatus.trim().toUpperCase(Locale.ROOT);
 
-        Query query = Query.query(Criteria.where("sellerFulfillments.shipments.trackingNumber").is(awb));
-        Order order = mongoTemplate.findOne(query, Order.class);
+        Order order = null;
+        if (awb != null) {
+            order = mongoTemplate.findOne(
+                    Query.query(Criteria.where("sellerFulfillments.shipments.trackingNumber").is(awb)),
+                    Order.class);
+        }
         if (order == null && payload.get("shipment_id") != null) {
             String srShipmentId = String.valueOf(payload.get("shipment_id")).trim();
             if (!srShipmentId.isBlank()) {
@@ -639,16 +650,46 @@ public class FastrrCatalogController {
                         Order.class);
             }
         }
-        if (order == null && payload.get("sr_order_id") != null) {
-            String srOrderId = String.valueOf(payload.get("sr_order_id")).trim();
-            if (!srOrderId.isBlank()) {
+        String srOrderId = firstNonBlankString(payload.get("sr_order_id"), payload.get("order_id"));
+        if (order == null && srOrderId != null) {
+            order = mongoTemplate.findOne(
+                    Query.query(Criteria.where("sellerFulfillments.shipments.bookingReference").is("SR:" + srOrderId)),
+                    Order.class);
+            if (order == null) {
                 order = mongoTemplate.findOne(
-                        Query.query(Criteria.where("sellerFulfillments.shipments.bookingReference").is("SR:" + srOrderId)),
+                        Query.query(Criteria.where("orderNumber").is(srOrderId)),
                         Order.class);
             }
         }
         if (order == null) {
-            return ResponseEntity.ok(Map.of("status", "IGNORED", "message", "No order found for AWB " + awb));
+            return ResponseEntity.ok(Map.of("status", "IGNORED", "message", "No matching order found for Shiprocket webhook"));
+        }
+
+        Object rawStatusId = payload.containsKey("current_status_id")
+                ? payload.get("current_status_id") : payload.get("shipment_status_id");
+        int statusId = rawStatusId instanceof Number number ? number.intValue() : parseStatusId(rawStatusId);
+
+        if (normalizedStatus.contains("CANCEL") || statusId == 5 || statusId == 8) {
+            if (shiprocketOrderService != null) {
+                shiprocketOrderService.syncTrackingForOrder(order.getId());
+            } else if (order.getSellerFulfillments() != null) {
+                for (Order.SellerFulfillment f : order.getSellerFulfillments()) {
+                    if (f.getShipments() == null) continue;
+                    for (Order.Shipment s : f.getShipments()) {
+                        s.setTrackingNumber(null);
+                        s.setTrackingUrl(null);
+                    }
+                }
+                mongoTemplate.save(order);
+            }
+            return ResponseEntity.ok(Map.of("status", "SUCCESS", "message", "Shiprocket cancellation synced"));
+        }
+
+        if (awb == null) {
+            if (shiprocketOrderService != null) {
+                shiprocketOrderService.syncTrackingForOrder(order.getId());
+            }
+            return ResponseEntity.ok(Map.of("status", "SUCCESS", "message", "Shiprocket order update synced without AWB"));
         }
         if (order.getSellerFulfillments() != null) {
             boolean shipmentUpdated = false;
@@ -684,10 +725,6 @@ public class FastrrCatalogController {
             }
         }
 
-        Object rawStatusId = payload.containsKey("current_status_id")
-                ? payload.get("current_status_id") : payload.get("shipment_status_id");
-        int statusId = rawStatusId instanceof Number number ? number.intValue() : parseStatusId(rawStatusId);
-        if (currentStatus.isBlank()) currentStatus = String.valueOf(payload.getOrDefault("shipment_status", "")).trim().toUpperCase(Locale.ROOT);
         LocalDateTime eventTime = parseCarrierEventTime(payload);
         if (orderLifecycle == null) {
             return ResponseEntity.status(503).body(Map.of("status", "UNAVAILABLE", "message", "Order lifecycle service is unavailable"));
@@ -696,7 +733,7 @@ public class FastrrCatalogController {
             for (Order.SellerFulfillment f : order.getSellerFulfillments()) {
                 boolean matchesAwb = f.getShipments() != null && f.getShipments().stream().anyMatch(s -> awb.equals(s.getTrackingNumber()));
                 if (matchesAwb) {
-                    orderLifecycle.recordCarrierTrackingStatus(order.getId(), f.getId(), awb, statusId, currentStatus, eventTime);
+                    orderLifecycle.recordCarrierTrackingStatus(order.getId(), f.getId(), awb, statusId, normalizedStatus, eventTime);
                     return ResponseEntity.ok(Map.of("status", "SUCCESS", "message", "Shiprocket tracking scan recorded for AWB " + awb));
                 }
             }
