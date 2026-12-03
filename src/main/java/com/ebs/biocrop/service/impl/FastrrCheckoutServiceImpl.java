@@ -73,7 +73,7 @@ public class FastrrCheckoutServiceImpl implements FastrrCheckoutService {
     private RedisJsonCache redisCache;
 
     @Autowired(required = false)
-    private com.ebs.biocrop.service.VelocityService velocityService;
+    private com.ebs.biocrop.service.ShiprocketOrderService shiprocketOrderService;
 
     @Value("${app.fastrr.enabled:true}")
     private boolean enabled;
@@ -707,8 +707,8 @@ public class FastrrCheckoutServiceImpl implements FastrrCheckoutService {
         if (redisCache != null) {
             redisCache.invalidateRegion("public-products");
         }
-        if (velocityService != null && velocityService.isConfigured()) {
-            velocityService.pushPendingOrdersAsync(savedOrders);
+        if (shiprocketOrderService != null && shiprocketOrderService.isConfigured()) {
+            shiprocketOrderService.pushNewOrdersAsync(savedOrders);
         }
 
         Order primary = savedOrders.getFirst();

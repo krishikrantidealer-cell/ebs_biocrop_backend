@@ -1,7 +1,7 @@
 package com.ebs.biocrop.entity.enums;
 
 /**
- * Shipment lifecycle statuses synced via Velocity Shipping webhooks.
+ * Shipment lifecycle statuses synced via Shiprocket tracking webhooks.
  */
 public enum ShipmentStatus {
     PENDING,

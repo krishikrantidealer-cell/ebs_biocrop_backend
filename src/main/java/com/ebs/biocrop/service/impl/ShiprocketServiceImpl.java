@@ -190,8 +190,87 @@ public class ShiprocketServiceImpl implements ShiprocketService {
     }
 
     @Override
+    public ShiprocketOrderResult createNewOrder(Order order) {
+        List<OrderItem> items = order.getItems() != null ? order.getItems() : List.of();
+        Order.Shipment defaultPkg = buildDefaultPackage(order);
+        return doCreateShiprocketShipment(order, null, items, defaultPkg, false);
+    }
+
+    @Override
+    public ShiprocketOrderResult assignAwbForShipment(long shipmentId, long shiprocketOrderId) {
+        String token = getAuthToken();
+        if (token != null && shipmentId > 0) {
+            AwbAssignment awb = assignAwbWithCourier(shipmentId, token);
+            if (awb != null && awb.awbCode() != null && !awb.awbCode().isBlank()) {
+                String courier = (awb.courierName() != null && !awb.courierName().isBlank())
+                        ? awb.courierName()
+                        : "Shiprocket";
+                return new ShiprocketOrderResult(
+                        shiprocketOrderId,
+                        shipmentId,
+                        awb.awbCode(),
+                        courier,
+                        "1",
+                        "https://shiprocket.co/tracking/" + awb.awbCode(),
+                        "READY_FOR_PICKUP"
+                );
+            }
+        }
+        throw new AppException("Failed to assign Shiprocket AWB for shipment " + shipmentId, HttpStatus.BAD_GATEWAY);
+    }
+
+    @Override
+    public String generateLabel(long shipmentId) {
+        if (shipmentId <= 0) return null;
+        String token = getAuthToken();
+        if (token == null) return null;
+        try {
+            String json = objectMapper.writeValueAsString(Map.of("shipment_id", List.of(shipmentId)));
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(baseUrl + "/courier/generate/label"))
+                    .header("Content-Type", "application/json")
+                    .header("Authorization", "Bearer " + token)
+                    .timeout(Duration.ofSeconds(15))
+                    .POST(HttpRequest.BodyPublishers.ofString(json, StandardCharsets.UTF_8))
+                    .build();
+            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            if (response.statusCode() >= 200 && response.statusCode() < 300) {
+                JsonNode root = objectMapper.readTree(response.body());
+                String labelUrl = root.path("label_url").asText("");
+                if (!labelUrl.isBlank()) {
+                    return labelUrl;
+                }
+            } else {
+                log.warn("Shiprocket generate/label returned status [{}]: {}", response.statusCode(), response.body());
+            }
+        } catch (Exception e) {
+            log.warn("Shiprocket generate/label error: {}", e.getMessage());
+        }
+        return null;
+    }
+
+    private Order.Shipment buildDefaultPackage(Order order) {
+        Order.Shipment pkg = new Order.Shipment();
+        double totalWeightKg = 0.5;
+        if (order.getItems() != null) {
+            double sum = 0;
+            for (OrderItem item : order.getItems()) {
+                int qty = item.getQuantity() != null && item.getQuantity() > 0 ? item.getQuantity() : 1;
+                sum += 0.5 * qty;
+            }
+            if (sum > 0) totalWeightKg = sum;
+        }
+        pkg.setPackageWeightKg(totalWeightKg);
+        pkg.setLengthCm(15.0);
+        pkg.setBreadthCm(12.0);
+        pkg.setHeightCm(10.0);
+        return pkg;
+    }
+
+    @Override
     public ShiprocketOrderResult createOrderAndShipment(Order order) {
-        return doCreateShiprocketShipment(order, null, order.getItems() != null ? order.getItems() : List.of(), null);
+        List<OrderItem> items = order.getItems() != null ? order.getItems() : List.of();
+        return doCreateShiprocketShipment(order, null, items, buildDefaultPackage(order), true);
     }
 
     @Override
@@ -221,11 +300,12 @@ public class ShiprocketServiceImpl implements ShiprocketService {
                 .filter(item -> itemIds != null && itemIds.contains(item.getItemOrderId()))
                 .toList();
 
-        return doCreateShiprocketShipment(order, fulfillment, items, packageDetails);
+        return doCreateShiprocketShipment(order, fulfillment, items, packageDetails, true);
     }
 
     private ShiprocketOrderResult doCreateShiprocketShipment(Order order, Order.SellerFulfillment fulfillment,
-                                                             List<OrderItem> items, Order.Shipment packageDetails) {
+                                                             List<OrderItem> items, Order.Shipment packageDetails,
+                                                             boolean assignAwbNow) {
         String token = getAuthToken();
         OrderAddressSnapshot address = order.getShippingAddress();
         if (address == null) {
@@ -345,14 +425,27 @@ public class ShiprocketServiceImpl implements ShiprocketService {
                     long shipmentId = root.path("shipment_id").asLong();
                     String status = root.path("status").asText("NEW");
 
-                    // Request AWB assignment
-                    String awbCode = assignAwb(shipmentId, token);
-                    String courier = "Delhivery Surface (Shiprocket)";
-                    String trackingUrl = "https://shiprocket.co/tracking/" + (awbCode != null ? awbCode : externalOrderId);
+                    String awbCode = null;
+                    String courier = "Shiprocket";
+                    String resultStatus = status;
+                    String trackingUrl = "https://shiprocket.co/tracking/" + externalOrderId;
+                    if (assignAwbNow) {
+                        AwbAssignment awb = assignAwbWithCourier(shipmentId, token);
+                        if (awb != null) {
+                            awbCode = awb.awbCode();
+                            if (awb.courierName() != null && !awb.courierName().isBlank()) {
+                                courier = awb.courierName();
+                            }
+                        }
+                        if (awbCode != null && !awbCode.isBlank()) {
+                            trackingUrl = "https://shiprocket.co/tracking/" + awbCode;
+                            resultStatus = "READY_FOR_PICKUP";
+                        }
+                    }
 
-                    log.info("Shiprocket shipment successfully created for order [{}] (fulfillment [{}]). Order ID: {}, Shipment ID: {}, AWB: {}",
-                            order.getOrderNumber(), fulfillment != null ? fulfillment.getId() : "ALL", srOrderId, shipmentId, awbCode);
-                    return new ShiprocketOrderResult(srOrderId, shipmentId, awbCode, courier, "1", trackingUrl, status);
+                    log.info("Shiprocket order created for [{}] (fulfillment [{}], assignAwbNow={}). Order ID: {}, Shipment ID: {}, AWB: {}",
+                            order.getOrderNumber(), fulfillment != null ? fulfillment.getId() : "ALL", assignAwbNow, srOrderId, shipmentId, awbCode);
+                    return new ShiprocketOrderResult(srOrderId, shipmentId, awbCode, courier, "1", trackingUrl, resultStatus);
                 } else {
                     log.warn("Shiprocket adhoc order creation returned status [{}]: {}", response.statusCode(), response.body());
                 }
@@ -397,7 +490,9 @@ public class ShiprocketServiceImpl implements ShiprocketService {
         return value != null && Double.isFinite(value) && value > 0;
     }
 
-    private String assignAwb(long shipmentId, String token) {
+    private record AwbAssignment(String awbCode, String courierName) {}
+
+    private AwbAssignment assignAwbWithCourier(long shipmentId, String token) {
         try {
             Map<String, Object> payload = Map.of("shipment_id", shipmentId);
             String json = objectMapper.writeValueAsString(payload);
@@ -413,10 +508,14 @@ public class ShiprocketServiceImpl implements ShiprocketService {
             HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             if (response.statusCode() >= 200 && response.statusCode() < 300) {
                 JsonNode root = objectMapper.readTree(response.body());
-                JsonNode awb = root.path("response").path("data").path("awb_code");
-                if (!awb.isMissingNode() && !awb.asText().isBlank()) {
-                    return awb.asText();
+                JsonNode data = root.path("response").path("data");
+                String awb = data.path("awb_code").asText("");
+                String courier = data.path("courier_name").asText("");
+                if (!awb.isBlank()) {
+                    return new AwbAssignment(awb, courier);
                 }
+            } else {
+                log.warn("Shiprocket assign/awb returned status [{}]: {}", response.statusCode(), response.body());
             }
         } catch (Exception e) {
             log.warn("Shiprocket AWB assignment error: {}", e.getMessage());

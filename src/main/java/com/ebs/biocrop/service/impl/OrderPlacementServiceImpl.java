@@ -12,7 +12,7 @@ import com.ebs.biocrop.repository.CartRepository;
 import com.ebs.biocrop.repository.OrderRepository;
 import com.ebs.biocrop.repository.ProductVariantLookup;
 import com.ebs.biocrop.repository.UserRepository;
-import com.ebs.biocrop.service.VelocityService;
+import com.ebs.biocrop.service.ShiprocketOrderService;
 import com.ebs.biocrop.service.OrderPlacementService;
 import com.ebs.biocrop.service.RedisJsonCache;
 import com.ebs.biocrop.websocket.WebSocketService;
@@ -53,7 +53,7 @@ public class OrderPlacementServiceImpl implements OrderPlacementService {
     private final RedisJsonCache redisCache;
     private final WebSocketService webSocketService;
     @Autowired(required = false)
-    private VelocityService velocityService;
+    private ShiprocketOrderService shiprocketOrderService;
 
     public OrderPlacementServiceImpl(CartRepository carts, ProductVariantLookup variantLookup,
                                      UserRepository users, OrderRepository orders,
@@ -341,8 +341,8 @@ public class OrderPlacementServiceImpl implements OrderPlacementService {
                 "productId", update.productId(),
                 "variantId", update.variantId(),
                 "stock", update.stock())));
-        if (velocityService != null && velocityService.isConfigured()) {
-            velocityService.pushPendingOrdersAsync(savedOrders);
+        if (shiprocketOrderService != null && shiprocketOrderService.isConfigured()) {
+            shiprocketOrderService.pushNewOrdersAsync(savedOrders);
         }
         return savedOrders.get(0);
     }

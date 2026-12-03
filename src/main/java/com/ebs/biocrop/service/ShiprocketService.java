@@ -16,6 +16,21 @@ public interface ShiprocketService {
     ShiprocketServiceabilityResponse checkServiceability(String deliveryPincode, double weightKg, boolean isCod);
 
     /**
+     * Creates a new adhoc order in Shiprocket ("New" tab) WITHOUT assigning AWB / courier.
+     */
+    ShiprocketOrderResult createNewOrder(Order order);
+
+    /**
+     * Assigns courier & AWB for an existing Shiprocket shipment ID (moves order to "Ready to Ship").
+     */
+    ShiprocketOrderResult assignAwbForShipment(long shipmentId, long shiprocketOrderId);
+
+    /**
+     * Generates a downloadable Shiprocket shipping label PDF URL for a shipment ID.
+     */
+    String generateLabel(long shipmentId);
+
+    /**
      * Creates an adhoc fulfillment order and shipment in Shiprocket, then allocates courier & AWB.
      */
     ShiprocketOrderResult createOrderAndShipment(Order order);

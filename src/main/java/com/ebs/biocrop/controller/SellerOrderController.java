@@ -7,7 +7,7 @@ import com.ebs.biocrop.entity.Order;
 import com.ebs.biocrop.dto.response.OrderResponse;
 import com.ebs.biocrop.exception.AppException;
 import com.ebs.biocrop.security.user.CustomUserDetails;
-import com.ebs.biocrop.service.VelocityService;
+import com.ebs.biocrop.service.ShiprocketOrderService;
 import com.ebs.biocrop.service.OrderQueryService;
 import com.ebs.biocrop.service.OrderLifecycleService;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -35,7 +35,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class SellerOrderController {
     private final OrderQueryService orderQueries;
     private final OrderLifecycleService orderLifecycle;
-    private final VelocityService velocityService;
+    private final ShiprocketOrderService shiprocketOrderService;
 
     public SellerOrderController(OrderQueryService orderQueries, OrderLifecycleService orderLifecycle) {
         this(orderQueries, orderLifecycle, null);
@@ -45,10 +45,10 @@ public class SellerOrderController {
     public SellerOrderController(
             OrderQueryService orderQueries,
             OrderLifecycleService orderLifecycle,
-            @Autowired(required = false) VelocityService velocityService) {
+            @Autowired(required = false) ShiprocketOrderService shiprocketOrderService) {
         this.orderQueries = orderQueries;
         this.orderLifecycle = orderLifecycle;
-        this.velocityService = velocityService;
+        this.shiprocketOrderService = shiprocketOrderService;
     }
 
     // List the authenticated seller's orders.
@@ -100,19 +100,19 @@ public class SellerOrderController {
     }
 
     @PostMapping({"/{orderId}/fulfillments/{fulfillmentId}/shipment", "/{orderId}/fulfillments/{fulfillmentId}/shipments"})
-    @Operation(summary = "Push this seller's order to Velocity Shipping Pending AWB queue")
+    @Operation(summary = "Book shipment & assign AWB in Shiprocket")
     public ResponseEntity<ApiResponse<OrderResponse>> bookFulfillmentShipment(
             @AuthenticationPrincipal CustomUserDetails seller,
             @PathVariable String orderId,
             @PathVariable String fulfillmentId,
             @RequestBody(required = false) ShipmentBookingRequest request) {
         orderQueries.getForSeller(seller.getId(), orderId);
-        if (velocityService == null) {
-            throw new AppException("Velocity Shipping service is unavailable",
+        if (shiprocketOrderService == null) {
+            throw new AppException("Shiprocket service is unavailable",
                     org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE);
         }
-        Order updated = velocityService.pushOrderToVelocity(seller.getId(), orderId);
-        return ResponseEntity.ok(ApiResponse.ok("Order synced to Velocity Shipping Pending AWB queue",
+        Order updated = shiprocketOrderService.bookShipmentAndAssignAwb(seller.getId(), orderId);
+        return ResponseEntity.ok(ApiResponse.ok("Shipment booked and AWB assigned via Shiprocket",
                 OrderResponse.forSeller(updated, seller.getId())));
     }
 

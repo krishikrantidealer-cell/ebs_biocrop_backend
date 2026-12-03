@@ -631,8 +631,43 @@ public class FastrrCatalogController {
 
         Query query = Query.query(Criteria.where("sellerFulfillments.shipments.trackingNumber").is(awb));
         Order order = mongoTemplate.findOne(query, Order.class);
+        if (order == null && payload.get("shipment_id") != null) {
+            String srShipmentId = String.valueOf(payload.get("shipment_id")).trim();
+            if (!srShipmentId.isBlank()) {
+                order = mongoTemplate.findOne(
+                        Query.query(Criteria.where("sellerFulfillments.shipments.shipmentId").is(srShipmentId)),
+                        Order.class);
+            }
+        }
+        if (order == null && payload.get("sr_order_id") != null) {
+            String srOrderId = String.valueOf(payload.get("sr_order_id")).trim();
+            if (!srOrderId.isBlank()) {
+                order = mongoTemplate.findOne(
+                        Query.query(Criteria.where("sellerFulfillments.shipments.bookingReference").is("SR:" + srOrderId)),
+                        Order.class);
+            }
+        }
         if (order == null) {
             return ResponseEntity.ok(Map.of("status", "IGNORED", "message", "No order found for AWB " + awb));
+        }
+        if (order.getSellerFulfillments() != null) {
+            boolean boundAwb = false;
+            for (Order.SellerFulfillment f : order.getSellerFulfillments()) {
+                if (f.getShipments() == null) continue;
+                for (Order.Shipment s : f.getShipments()) {
+                    if (s.getTrackingNumber() == null || s.getTrackingNumber().isBlank()) {
+                        s.setTrackingNumber(awb);
+                        Object courierObj = payload.get("courier_name");
+                        if (courierObj != null && !String.valueOf(courierObj).isBlank()) {
+                            s.setCarrier(String.valueOf(courierObj).trim());
+                        }
+                        boundAwb = true;
+                    }
+                }
+            }
+            if (boundAwb) {
+                mongoTemplate.save(order);
+            }
         }
 
         Object rawStatusId = payload.containsKey("current_status_id")

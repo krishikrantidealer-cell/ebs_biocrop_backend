@@ -6,11 +6,11 @@ package com.ebs.biocrop.entity.enums;
 public enum OrderStatus {
     PENDING,              // Newly created order awaiting admin/seller confirmation
     PENDING_PAYMENT,      // Advance / full online payment awaited
-    CONFIRMED,            // Confirmed by admin/seller, synced to Velocity Shipping Pending AWB queue
+    CONFIRMED,            // Confirmed by admin/seller, synced to Shiprocket New orders
     PROCESSING,           // Legacy alias: seller accepted, items being packed
     PACKED,               // Shipping label downloaded and package packed
     DISPATCHED,           // Legacy alias: shipped with carrier
-    SHIPPED,              // Picked up / manifested via Velocity Shipping
+    SHIPPED,              // Picked up / manifested via Shiprocket
     IN_TRANSIT,           // Moving through courier hub network
     OUT_FOR_DELIVERY,     // Out for final-mile delivery
     DELIVERED,            // Handed over to customer

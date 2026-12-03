@@ -112,6 +112,6 @@ public class AdminManagedUserCreateRequest {
     public Double getCommissionPercentage() { return commissionPercentage; }
     public void setCommissionPercentage(Double value) { commissionPercentage = value; }
     public String getPassword() { return password; }
-    public void setPassword(String value) { password = value; }
+    public void setPassword(String value) { password = value; } 
     private static String trim(String value) { return value == null ? null : value.trim(); }
 }
