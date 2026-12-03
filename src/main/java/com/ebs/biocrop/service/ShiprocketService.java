@@ -58,6 +58,11 @@ public interface ShiprocketService {
     String trackByShipmentId(String shipmentId);
 
     /**
+     * Fetches Shiprocket order details (GET /orders/show/{shiprocketOrderId}) to check order-level status (e.g. CANCELED).
+     */
+    String getOrderDetails(long shiprocketOrderId);
+
+    /**
      * Cancels an order in Shiprocket by its Shiprocket order ID (POST /orders/cancel).
      */
     boolean cancelOrder(long shiprocketOrderId);

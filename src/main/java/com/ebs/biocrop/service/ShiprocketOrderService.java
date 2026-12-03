@@ -314,11 +314,29 @@ public class ShiprocketOrderService {
     private Order syncTrackingOnOrder(Order order, Order.SellerFulfillment sf, Order.Shipment shipment) {
         String awb = shipment.getTrackingNumber();
         String srShipmentId = shipment.getShipmentId();
-        if (!hasText(awb) && !hasText(srShipmentId)) {
+        long srOrderId = parseSrOrderId(shipment.getBookingReference());
+        if (!hasText(awb) && !hasText(srShipmentId) && srOrderId <= 0) {
             return order;
         }
         try {
-            // Prefer trackByShipmentId so cancelled/reassigned AWBs on the same shipment are detected immediately
+            // 1. Check Shiprocket order-level status first (detects full order cancellation in Shiprocket)
+            if (srOrderId > 0) {
+                String orderRaw = shiprocketService.getOrderDetails(srOrderId);
+                if (hasText(orderRaw)) {
+                    JsonNode orderRoot = objectMapper.readTree(orderRaw);
+                    JsonNode orderData = orderRoot.path("data");
+                    String srStatus = orderData.path("status").asText("").trim().toUpperCase(Locale.ROOT);
+                    int srStatusCode = orderData.path("status_code").asInt(-1);
+                    if (srStatus.contains("CANCEL") || srStatusCode == 5) {
+                        return markOrderCancelledFromShiprocket(order, sf, shipment);
+                    }
+                }
+            }
+
+            // 2. Prefer trackByShipmentId so cancelled/reassigned AWBs on the same shipment are detected immediately
+            if (!hasText(awb) && !hasText(srShipmentId)) {
+                return order;
+            }
             String raw = hasText(srShipmentId)
                     ? shiprocketService.trackByShipmentId(srShipmentId)
                     : shiprocketService.trackShipment(awb);
@@ -455,6 +473,41 @@ public class ShiprocketOrderService {
             log.warn("[SHIPROCKET] Tracking sync failed for order {}: {}", order.getOrderNumber(), ex.getMessage());
         }
         return order;
+    }
+
+    private Order markOrderCancelledFromShiprocket(Order order, Order.SellerFulfillment sf, Order.Shipment shipment) {
+        clearCancelledShipment(order, sf, shipment);
+        shipment.setStatus("CANCELLED");
+        shipment.setLastTrackingDescription("Order cancelled in Shiprocket");
+        order.setOverallStatus(OrderStatus.CANCELLED.name());
+        sf.setStatus(OrderStatus.CANCELLED.name());
+        if (order.getItems() != null) {
+            for (OrderItem item : order.getItems()) {
+                item.setItemStatus(OrderStatus.CANCELLED.name());
+            }
+        }
+        if (Boolean.TRUE.equals(order.getStockReserved()) && order.getItems() != null) {
+            for (OrderItem item : order.getItems()) {
+                if (hasText(item.getProductId()) && hasText(item.getVariantId())
+                        && item.getQuantity() != null && item.getQuantity() > 0) {
+                    Query q = Query.query(Criteria.where("_id").is(item.getProductId())
+                            .and("variants._id").is(item.getVariantId()));
+                    mongoTemplate.updateFirst(q, new Update().inc("variants.$.stock", item.getQuantity()), Product.class);
+                }
+            }
+            order.setStockReserved(false);
+        }
+        order.setCancelledAt(LocalDateTime.now());
+        OrderStatusEvent evt = new OrderStatusEvent();
+        evt.setStatus(OrderStatus.CANCELLED.name());
+        evt.setOccurredAt(LocalDateTime.now());
+        evt.setActor("SHIPROCKET");
+        evt.setNote("Order cancelled in Shiprocket");
+        order.getStatusHistory().add(evt);
+        order.setUpdatedAt(LocalDateTime.now());
+        Order saved = orderRepository.save(order);
+        broadcastOrderUpdate(saved, "ORDER_CANCELLED");
+        return saved;
     }
 
     private void clearCancelledShipment(Order order, Order.SellerFulfillment sf, Order.Shipment shipment) {

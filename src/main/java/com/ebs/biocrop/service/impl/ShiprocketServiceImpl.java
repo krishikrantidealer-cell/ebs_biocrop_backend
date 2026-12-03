@@ -36,6 +36,7 @@ public class ShiprocketServiceImpl implements ShiprocketService {
     private static final Logger log = LoggerFactory.getLogger(ShiprocketServiceImpl.class);
     private static final DateTimeFormatter DATE_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
     private static final String REDIS_TOKEN_KEY = "shiprocket:auth:token";
+    private static final String HTTP_USER_AGENT = "Mozilla/5.0 (compatible; ShiprocketAPIClient/1.0)";
 
     private final Environment environment;
     private final ObjectMapper objectMapper;
@@ -105,7 +106,7 @@ public class ShiprocketServiceImpl implements ShiprocketService {
                     .version(HttpClient.Version.HTTP_1_1)
                     .header("Content-Type", "application/json")
                     .header("Accept", "application/json")
-                    .header("User-Agent", "EBSKrishiDukaan/1.0")
+                    .header("User-Agent", HTTP_USER_AGENT)
                     .timeout(Duration.ofSeconds(12))
                     .POST(HttpRequest.BodyPublishers.ofString(json, StandardCharsets.UTF_8))
                     .build();
@@ -543,7 +544,7 @@ public class ShiprocketServiceImpl implements ShiprocketService {
                 .version(HttpClient.Version.HTTP_1_1)
                 .header("Content-Type", "application/json")
                 .header("Accept", "application/json")
-                .header("User-Agent", "EBSKrishiDukaan/1.0")
+                .header("User-Agent", HTTP_USER_AGENT)
                 .header("Authorization", "Bearer " + token)
                 .timeout(Duration.ofSeconds(15))
                 .POST(HttpRequest.BodyPublishers.ofString(json, StandardCharsets.UTF_8))
@@ -667,6 +668,13 @@ public class ShiprocketServiceImpl implements ShiprocketService {
     }
 
     @Override
+    public String getOrderDetails(long shiprocketOrderId) {
+        if (shiprocketOrderId <= 0) return "{}";
+        String body = sendShiprocketGet("/orders/show/" + shiprocketOrderId);
+        return body != null ? body : "{}";
+    }
+
+    @Override
     public boolean cancelOrder(long shiprocketOrderId) {
         if (shiprocketOrderId <= 0 || !isConfigured()) return false;
         String token = getAuthToken();
@@ -678,7 +686,7 @@ public class ShiprocketServiceImpl implements ShiprocketService {
                     .version(HttpClient.Version.HTTP_1_1)
                     .header("Content-Type", "application/json")
                     .header("Accept", "application/json")
-                    .header("User-Agent", "EBSKrishiDukaan/1.0")
+                    .header("User-Agent", HTTP_USER_AGENT)
                     .header("Authorization", "Bearer " + token)
                     .timeout(Duration.ofSeconds(12))
                     .POST(HttpRequest.BodyPublishers.ofString(json, StandardCharsets.UTF_8))
@@ -703,7 +711,7 @@ public class ShiprocketServiceImpl implements ShiprocketService {
                     .uri(URI.create(baseUrl + path))
                     .version(HttpClient.Version.HTTP_1_1)
                     .header("Accept", "application/json")
-                    .header("User-Agent", "EBSKrishiDukaan/1.0")
+                    .header("User-Agent", HTTP_USER_AGENT)
                     .header("Authorization", "Bearer " + token)
                     .timeout(Duration.ofSeconds(10))
                     .GET()
@@ -718,7 +726,7 @@ public class ShiprocketServiceImpl implements ShiprocketService {
                             .uri(URI.create(baseUrl + path))
                             .version(HttpClient.Version.HTTP_1_1)
                             .header("Accept", "application/json")
-                            .header("User-Agent", "EBSKrishiDukaan/1.0")
+                            .header("User-Agent", HTTP_USER_AGENT)
                             .header("Authorization", "Bearer " + freshToken)
                             .timeout(Duration.ofSeconds(10))
                             .GET()
