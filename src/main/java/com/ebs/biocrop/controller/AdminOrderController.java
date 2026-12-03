@@ -81,8 +81,11 @@ public class AdminOrderController {
     @GetMapping("/{orderId}")
     @Operation(summary = "Get any order by ID for admin review")
     public ResponseEntity<ApiResponse<OrderResponse>> getOrderById(@PathVariable String orderId) {
-        return ResponseEntity.ok(ApiResponse.ok("Order retrieved",
-                OrderResponse.forAdmin(orderQueries.getForAdmin(orderId))));
+        Order order = orderQueries.getForAdmin(orderId);
+        if (shiprocketOrderService != null && shiprocketOrderService.isConfigured()) {
+            order = shiprocketOrderService.syncTrackingIfStale(order);
+        }
+        return ResponseEntity.ok(ApiResponse.ok("Order retrieved", OrderResponse.forAdmin(order)));
     }
 
     // Resolve one checkout identifier to its single order document.
