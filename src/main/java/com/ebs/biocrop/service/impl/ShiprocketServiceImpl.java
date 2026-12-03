@@ -408,9 +408,22 @@ public class ShiprocketServiceImpl implements ShiprocketService {
 
                 boolean hasCodDue = items.stream().anyMatch(i -> i.getCodDueAtCheckout() != null && i.getCodDueAtCheckout().signum() > 0);
                 payload.put("payment_method", hasCodDue ? "COD" : "Prepaid");
-                // Use the exact amount due for this package: already-collected advance plus the
-                // package's COD balance (which includes any per-item COD charge allocated at checkout).
+                // Use the exact amount due for this package; fall back to sum of item totals
+                // when checkout allocation fields are not populated (e.g. Fastrr orders).
                 BigDecimal shipmentTotal = amountAlreadyCollected.add(amountDueAtDelivery).setScale(2, java.math.RoundingMode.HALF_UP);
+                if (shipmentTotal.signum() <= 0) {
+                    BigDecimal itemsSum = BigDecimal.ZERO;
+                    for (OrderItem item : items) {
+                        if (item.getLineTotal() != null && item.getLineTotal().signum() > 0) {
+                            itemsSum = itemsSum.add(item.getLineTotal());
+                        } else if (item.getUnitPrice() != null && item.getQuantity() != null) {
+                            itemsSum = itemsSum.add(item.getUnitPrice().multiply(BigDecimal.valueOf(item.getQuantity())));
+                        }
+                    }
+                    if (itemsSum.signum() > 0) {
+                        shipmentTotal = itemsSum.setScale(2, java.math.RoundingMode.HALF_UP);
+                    }
+                }
                 payload.put("sub_total", shipmentTotal);
                 if (hasCodDue && amountAlreadyCollected.signum() > 0) {
                     if (amountAlreadyCollected.compareTo(shipmentTotal) >= 0) {
@@ -638,26 +651,59 @@ public class ShiprocketServiceImpl implements ShiprocketService {
     @Override
     public String trackShipment(String awbCode) {
         if (awbCode == null || awbCode.isBlank()) return "{}";
-        String token = getAuthToken();
-        if (token != null) {
-            try {
-                HttpRequest request = HttpRequest.newBuilder()
-                        .uri(URI.create(baseUrl + "/courier/track/awb/" + awbCode.trim()))
-                        .header("Authorization", "Bearer " + token)
-                        .timeout(Duration.ofSeconds(10))
-                        .GET()
-                        .build();
-
-                HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-                if (response.statusCode() >= 200 && response.statusCode() < 300) {
-                    return response.body();
-                }
-            } catch (Exception ignored) {}
-        }
+        String body = sendShiprocketGet("/courier/track/awb/" + awbCode.trim());
+        if (body != null) return body;
         if (!isDevelopmentProfile()) {
             return "{\"tracking\": {\"awb\": \"" + awbCode + "\", \"status\": \"UNAVAILABLE\"}}";
         }
         return "{\"tracking\": {\"awb\": \"" + awbCode + "\", \"status\": \"In Transit\", \"courier\": \"Delhivery Surface\"}}";
+    }
+
+    @Override
+    public String trackByShipmentId(String shipmentId) {
+        if (shipmentId == null || shipmentId.isBlank()) return "{}";
+        String body = sendShiprocketGet("/courier/track/shipment/" + shipmentId.trim());
+        return body != null ? body : "{}";
+    }
+
+    private String sendShiprocketGet(String path) {
+        String token = getAuthToken();
+        if (token == null) return null;
+        try {
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(baseUrl + path))
+                    .version(HttpClient.Version.HTTP_1_1)
+                    .header("Accept", "application/json")
+                    .header("User-Agent", "EBSKrishiDukaan/1.0")
+                    .header("Authorization", "Bearer " + token)
+                    .timeout(Duration.ofSeconds(10))
+                    .GET()
+                    .build();
+
+            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            if (response.statusCode() == 401 || response.statusCode() == 403) {
+                evictCachedToken();
+                String freshToken = getAuthToken();
+                if (freshToken != null) {
+                    HttpRequest retry = HttpRequest.newBuilder()
+                            .uri(URI.create(baseUrl + path))
+                            .version(HttpClient.Version.HTTP_1_1)
+                            .header("Accept", "application/json")
+                            .header("User-Agent", "EBSKrishiDukaan/1.0")
+                            .header("Authorization", "Bearer " + freshToken)
+                            .timeout(Duration.ofSeconds(10))
+                            .GET()
+                            .build();
+                    response = httpClient.send(retry, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                }
+            }
+            if (response.statusCode() >= 200 && response.statusCode() < 300) {
+                return response.body();
+            }
+        } catch (Exception ex) {
+            log.warn("Shiprocket GET {} failed: {}", path, ex.getMessage());
+        }
+        return null;
     }
 
     private boolean isDevelopmentProfile() {

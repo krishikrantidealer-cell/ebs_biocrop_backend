@@ -262,7 +262,34 @@ public class ShiprocketOrderService {
         );
     }
 
-    /** Refreshes live tracking state from Shiprocket when AWB is present. */
+    /**
+     * Lightweight live sync called when a customer opens/refreshes Order Detail.
+     * Throttled to at most once every 20 seconds per order; skipped for terminal states.
+     */
+    public Order syncTrackingIfStale(Order order) {
+        if (!isConfigured() || order == null || !hasText(order.getId())) {
+            return order;
+        }
+        String status = order.getOverallStatus();
+        if (OrderStatus.DELIVERED.name().equalsIgnoreCase(status)
+                || OrderStatus.CANCELLED.name().equalsIgnoreCase(status)
+                || OrderStatus.RTO_DELIVERED.name().equalsIgnoreCase(status)) {
+            return order;
+        }
+        Order.SellerFulfillment sf = ensurePrimaryFulfillment(order);
+        Order.Shipment shipment = ensurePrimaryShipment(sf);
+        if (!hasText(shipment.getTrackingNumber()) && !hasText(shipment.getShipmentId())) {
+            return order;
+        }
+        if (shipment.getLastTrackingUpdateAt() != null
+                && shipment.getLastTrackingUpdateAt().isAfter(LocalDateTime.now().minusSeconds(20))
+                && hasText(shipment.getTrackingNumber())) {
+            return order;
+        }
+        return syncTrackingOnOrder(order, sf, shipment);
+    }
+
+    /** Refreshes live tracking state, AWB, courier, trackingUrl, ETD, and scans from Shiprocket. */
     public Order syncTrackingForOrder(String orderId) {
         Order order = orderRepository.findById(orderId)
                 .orElseThrow(() -> new ResourceNotFoundException("Order", "id", orderId));
@@ -271,20 +298,57 @@ public class ShiprocketOrderService {
         }
         Order.SellerFulfillment sf = ensurePrimaryFulfillment(order);
         Order.Shipment shipment = ensurePrimaryShipment(sf);
+        return syncTrackingOnOrder(order, sf, shipment);
+    }
+
+    private Order syncTrackingOnOrder(Order order, Order.SellerFulfillment sf, Order.Shipment shipment) {
         String awb = shipment.getTrackingNumber();
-        if (!hasText(awb)) {
+        String srShipmentId = shipment.getShipmentId();
+        if (!hasText(awb) && !hasText(srShipmentId)) {
             return order;
         }
         try {
-            String raw = shiprocketService.trackShipment(awb);
+            String raw = hasText(awb)
+                    ? shiprocketService.trackShipment(awb)
+                    : shiprocketService.trackByShipmentId(srShipmentId);
+            if (!hasText(raw)) {
+                return order;
+            }
             JsonNode root = objectMapper.readTree(raw);
-            JsonNode trackArr = root.path("tracking_data").path("shipment_track");
+            JsonNode trackingData = root.path("tracking_data");
+            JsonNode trackArr = trackingData.path("shipment_track");
+            boolean changed = false;
+
+            String trackUrl = trackingData.path("track_url").asText("").trim();
+            String etd = trackingData.path("etd").asText("").trim();
+
             if (trackArr.isArray() && !trackArr.isEmpty()) {
                 JsonNode track = trackArr.get(0);
-                String currentStatus = track.path("current_status").asText("");
-                String courierName = track.path("courier_name").asText("");
-                if (hasText(courierName)) {
+                String fetchedAwb = track.path("awb_code").asText("").trim();
+                String currentStatus = track.path("current_status").asText("").trim();
+                String courierName = track.path("courier_name").asText("").trim();
+                String edd = track.path("edd").asText("").trim();
+
+                if (hasText(fetchedAwb) && !fetchedAwb.equals(shipment.getTrackingNumber())) {
+                    shipment.setTrackingNumber(fetchedAwb);
+                    awb = fetchedAwb;
+                    changed = true;
+                }
+                if (hasText(courierName) && !courierName.equals(shipment.getCarrier())) {
                     shipment.setCarrier(courierName);
+                    changed = true;
+                }
+                String resolvedTrackUrl = hasText(trackUrl)
+                        ? trackUrl
+                        : (hasText(awb) ? "https://shiprocket.co/tracking/" + awb : "");
+                if (hasText(resolvedTrackUrl) && !resolvedTrackUrl.equals(shipment.getTrackingUrl())) {
+                    shipment.setTrackingUrl(resolvedTrackUrl);
+                    changed = true;
+                }
+                String resolvedEtd = hasText(edd) ? edd : etd;
+                if (hasText(resolvedEtd) && !resolvedEtd.equals(shipment.getEstimatedDeliveryDate())) {
+                    shipment.setEstimatedDeliveryDate(resolvedEtd);
+                    changed = true;
                 }
                 if (hasText(currentStatus)) {
                     shipment.setLastTrackingDescription(currentStatus);
@@ -292,24 +356,65 @@ public class ShiprocketOrderService {
                     String upper = currentStatus.toUpperCase(Locale.ROOT);
                     if (upper.contains("DELIVERED") && !upper.contains("RTO")) {
                         shipment.setStatus(ShipmentStatus.DELIVERED.name());
-                        shipment.setDeliveredAt(LocalDateTime.now());
+                        if (shipment.getDeliveredAt() == null) shipment.setDeliveredAt(LocalDateTime.now());
                         order.setOverallStatus(OrderStatus.DELIVERED.name());
                         sf.setStatus(OrderStatus.DELIVERED.name());
+                    } else if (upper.contains("RTO") && upper.contains("DELIVERED")) {
+                        shipment.setStatus(ShipmentStatus.RTO.name());
+                        order.setOverallStatus(OrderStatus.RTO_DELIVERED.name());
                     } else if (upper.contains("RTO")) {
                         shipment.setStatus(ShipmentStatus.RTO.name());
                         order.setOverallStatus(OrderStatus.RTO_INITIATED.name());
                     } else if (upper.contains("OUT FOR DELIVERY")) {
                         shipment.setStatus(ShipmentStatus.OUT_FOR_DELIVERY.name());
-                        order.setOverallStatus(OrderStatus.DISPATCHED.name());
-                    } else if (upper.contains("TRANSIT") || upper.contains("PICKED") || upper.contains("SHIPPED")) {
+                        order.setOverallStatus(OrderStatus.OUT_FOR_DELIVERY.name());
+                        sf.setStatus(OrderStatus.OUT_FOR_DELIVERY.name());
+                    } else if (upper.contains("IN TRANSIT") || upper.contains("TRANSIT") || upper.contains("PICKED") || upper.contains("SHIPPED")) {
                         shipment.setStatus(ShipmentStatus.IN_TRANSIT.name());
                         order.setOverallStatus(OrderStatus.DISPATCHED.name());
+                        sf.setStatus(OrderStatus.DISPATCHED.name());
+                    } else if (upper.contains("PICKUP") || upper.contains("MANIFEST") || upper.contains("READY") || upper.contains("AWB")) {
+                        shipment.setStatus("READY_FOR_PICKUP");
+                        if (OrderStatus.PENDING.name().equalsIgnoreCase(order.getOverallStatus())
+                                || OrderStatus.CONFIRMED.name().equalsIgnoreCase(order.getOverallStatus())) {
+                            order.setOverallStatus(OrderStatus.PACKED.name());
+                            sf.setStatus(OrderStatus.PACKED.name());
+                        }
                     }
-                    order.setUpdatedAt(LocalDateTime.now());
-                    Order saved = orderRepository.save(order);
-                    broadcastOrderUpdate(saved, "TRACKING_SYNCED");
-                    return saved;
+                    changed = true;
                 }
+            }
+
+            JsonNode activities = trackingData.path("shipment_track_activities");
+            if (activities.isArray() && !activities.isEmpty()) {
+                List<Order.TrackingScan> scans = new ArrayList<>();
+                for (JsonNode act : activities) {
+                    Order.TrackingScan scan = new Order.TrackingScan();
+                    scan.setStatus(act.path("sr-status-label").asText(act.path("status").asText("Shipment Update")));
+                    scan.setInstructions(act.path("activity").asText(""));
+                    scan.setLocation(act.path("location").asText(""));
+                    String dateStr = act.path("date").asText("").trim();
+                    if (hasText(dateStr)) {
+                        try {
+                            scan.setScannedAt(LocalDateTime.parse(dateStr.replace(' ', 'T')));
+                        } catch (Exception ignored) { }
+                    }
+                    scans.add(scan);
+                }
+                if (!scans.isEmpty()) {
+                    // Shiprocket returns activities newest-first; store oldest-first for consistent ordering
+                    Collections.reverse(scans);
+                    shipment.setTrackingEvents(scans);
+                    changed = true;
+                }
+            }
+
+            if (changed) {
+                shipment.setLastTrackingUpdateAt(LocalDateTime.now());
+                order.setUpdatedAt(LocalDateTime.now());
+                Order saved = orderRepository.save(order);
+                broadcastOrderUpdate(saved, "TRACKING_SYNCED");
+                return saved;
             }
         } catch (Exception ex) {
             log.warn("[SHIPROCKET] Tracking sync failed for order {}: {}", order.getOrderNumber(), ex.getMessage());

@@ -53,6 +53,11 @@ public interface ShiprocketService {
     String trackShipment(String awbCode);
 
     /**
+     * Retrieves tracking activities, AWB, courier, tracking URL, and ETD by Shiprocket shipment ID.
+     */
+    String trackByShipmentId(String shipmentId);
+
+    /**
      * Returns true if Shiprocket credentials are fully configured.
      */
     boolean isConfigured();

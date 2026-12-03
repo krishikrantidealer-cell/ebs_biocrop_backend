@@ -43,6 +43,9 @@ public class CustomerOrderController {
     private final OrderLifecycleService orderLifecycle;
     private final RateLimitGuard rateLimitGuard;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ebs.biocrop.service.ShiprocketOrderService shiprocketOrderService;
+
     public CustomerOrderController(OrderQueryService orderQueries, OrderPlacementService orderPlacement,
                                    OrderLifecycleService orderLifecycle, RateLimitGuard rateLimitGuard) {
         this.orderQueries = orderQueries;
@@ -88,8 +91,11 @@ public class CustomerOrderController {
     public ResponseEntity<ApiResponse<OrderResponse>> getCustomerOrderById(
             @AuthenticationPrincipal CustomUserDetails customer,
             @PathVariable String orderId) {
-        return ResponseEntity.ok(ApiResponse.ok("Order retrieved",
-                OrderResponse.forCustomer(orderQueries.getForCustomer(customer.getId(), orderId))));
+        Order order = orderQueries.getForCustomer(customer.getId(), orderId);
+        if (shiprocketOrderService != null && shiprocketOrderService.isConfigured()) {
+            order = shiprocketOrderService.syncTrackingIfStale(order);
+        }
+        return ResponseEntity.ok(ApiResponse.ok("Order retrieved", OrderResponse.forCustomer(order)));
     }
 
     // Read the one order document for a checkout by its public correlation identifier.
