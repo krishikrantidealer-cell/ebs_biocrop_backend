@@ -102,8 +102,10 @@ public class ShiprocketServiceImpl implements ShiprocketService {
 
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create(baseUrl + "/auth/login"))
+                    .version(HttpClient.Version.HTTP_1_1)
                     .header("Content-Type", "application/json")
                     .header("Accept", "application/json")
+                    .header("User-Agent", "EBSKrishiDukaan/1.0")
                     .timeout(Duration.ofSeconds(12))
                     .POST(HttpRequest.BodyPublishers.ofString(json, StandardCharsets.UTF_8))
                     .build();
@@ -424,15 +426,17 @@ public class ShiprocketServiceImpl implements ShiprocketService {
                 payload.put("weight", packageDetails.getPackageWeightKg());
 
                 String json = objectMapper.writeValueAsString(payload);
-                HttpRequest request = HttpRequest.newBuilder()
-                        .uri(URI.create(baseUrl + "/orders/create/adhoc"))
-                        .header("Content-Type", "application/json")
-                        .header("Authorization", "Bearer " + token)
-                        .timeout(Duration.ofSeconds(15))
-                        .POST(HttpRequest.BodyPublishers.ofString(json, StandardCharsets.UTF_8))
-                        .build();
-
-                HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                HttpResponse<String> response = sendAdhocOrderRequest(json, token);
+                if (response.statusCode() == 401 || response.statusCode() == 403) {
+                    log.warn("Shiprocket adhoc order returned [{}] (server={}), refreshing auth token and retrying once...",
+                            response.statusCode(), response.headers().firstValue("server").orElse("unknown"));
+                    evictCachedToken();
+                    String freshToken = getAuthToken();
+                    if (freshToken != null && !freshToken.isBlank()) {
+                        token = freshToken;
+                        response = sendAdhocOrderRequest(json, token);
+                    }
+                }
                 if (response.statusCode() >= 200 && response.statusCode() < 300) {
                     JsonNode root = objectMapper.readTree(response.body());
                     long srOrderId = root.path("order_id").asLong();
@@ -492,6 +496,26 @@ public class ShiprocketServiceImpl implements ShiprocketService {
                 trackingUrl,
                 "READY_FOR_PICKUP"
         );
+    }
+
+    private HttpResponse<String> sendAdhocOrderRequest(String json, String token) throws Exception {
+        HttpRequest request = HttpRequest.newBuilder()
+                .uri(URI.create(baseUrl + "/orders/create/adhoc"))
+                .version(HttpClient.Version.HTTP_1_1)
+                .header("Content-Type", "application/json")
+                .header("Accept", "application/json")
+                .header("User-Agent", "EBSKrishiDukaan/1.0")
+                .header("Authorization", "Bearer " + token)
+                .timeout(Duration.ofSeconds(15))
+                .POST(HttpRequest.BodyPublishers.ofString(json, StandardCharsets.UTF_8))
+                .build();
+        return httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+    }
+
+    private void evictCachedToken() {
+        try {
+            redisTemplate.delete(REDIS_TOKEN_KEY);
+        } catch (Exception ignored) {}
     }
 
     private void requireNonBlank(String value, String field) {
