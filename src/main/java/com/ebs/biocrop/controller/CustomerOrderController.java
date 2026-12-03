@@ -115,8 +115,11 @@ public class CustomerOrderController {
             @AuthenticationPrincipal CustomUserDetails customer,
             @PathVariable String orderId) {
         rateLimitGuard.enforce("order-cancel", customer.getId(), 10, Duration.ofMinutes(1));
-        return ResponseEntity.ok(ApiResponse.ok("Order cancelled",
-                OrderResponse.forCustomer(orderLifecycle.cancelForCustomer(customer.getId(), orderId))));
+        Order cancelled = orderLifecycle.cancelForCustomer(customer.getId(), orderId);
+        if (shiprocketOrderService != null) {
+            shiprocketOrderService.cancelInShiprocketAsync(cancelled);
+        }
+        return ResponseEntity.ok(ApiResponse.ok("Order cancelled", OrderResponse.forCustomer(cancelled)));
     }
 
     @PostMapping("/{orderId}/decision-windows/{decisionWindowId}")

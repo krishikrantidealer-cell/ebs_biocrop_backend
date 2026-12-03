@@ -1034,13 +1034,14 @@ public class OrderLifecycleServiceImpl implements OrderLifecycleService {
     }
 
     private Order cancel(Order order, String actor) {
+        boolean isPending = OrderStatus.PENDING.name().equalsIgnoreCase(order.getOverallStatus());
         boolean unpaidCod = order.getPayment() != null && "COD".equalsIgnoreCase(order.getPayment().getPaymentType())
                 && (PaymentStatus.CREATED.name().equals(order.getPayment().getStatus()) || "AWAITING_COD_COLLECTION".equals(order.getPayment().getStatus()))
                 && (OrderStatus.CONFIRMED.name().equals(order.getOverallStatus()) || "AWAITING_SELLER_RESPONSE".equals(order.getOverallStatus()));
-        if ((!OrderStatus.PENDING_PAYMENT.name().equals(order.getOverallStatus()) && !"AWAITING_ADVANCE_PAYMENT".equals(order.getOverallStatus())) && !unpaidCod) {
-            throw new AppException("This order can only be cancelled before payment or seller processing begins", HttpStatus.CONFLICT);
+        if (!isPending && (!OrderStatus.PENDING_PAYMENT.name().equals(order.getOverallStatus()) && !"AWAITING_ADVANCE_PAYMENT".equals(order.getOverallStatus())) && !unpaidCod) {
+            throw new AppException("This order can only be cancelled while it is still PENDING", HttpStatus.CONFLICT);
         }
-        if (order.getPayment() != null && order.getPayment().getAmountPaid().signum() > 0) {
+        if (!isPending && order.getPayment() != null && order.getPayment().getAmountPaid().signum() > 0) {
             throw new AppException("An order with captured money cannot be cancelled until refund processing is available", HttpStatus.CONFLICT);
         }
         boolean stockWasReserved = Boolean.TRUE.equals(order.getStockReserved());

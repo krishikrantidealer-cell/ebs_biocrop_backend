@@ -58,6 +58,11 @@ public interface ShiprocketService {
     String trackByShipmentId(String shipmentId);
 
     /**
+     * Cancels an order in Shiprocket by its Shiprocket order ID (POST /orders/cancel).
+     */
+    boolean cancelOrder(long shiprocketOrderId);
+
+    /**
      * Returns true if Shiprocket credentials are fully configured.
      */
     boolean isConfigured();

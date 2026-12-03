@@ -97,15 +97,18 @@ public class AdminOrderController {
                 OrderResponse.forAdmin(orderQueries.getCheckoutGroupForAdmin(checkoutGroupId))));
     }
 
-    // Cancel an unpaid order; this initial flow does not reserve stock or handle refunds.
+    // Cancel a pending order; also cancels it in Shiprocket if present.
     @PostMapping("/{orderId}/cancel")
-    @Operation(summary = "Cancel an eligible unpaid order")
+    @Operation(summary = "Cancel an eligible pending order")
     public ResponseEntity<ApiResponse<OrderResponse>> cancelOrder(
             @AuthenticationPrincipal CustomUserDetails admin,
             @PathVariable String orderId) {
         rateLimitGuard.enforce("admin-order-write", admin.getId(), 10, Duration.ofMinutes(1));
-        return ResponseEntity.ok(ApiResponse.ok("Order cancelled",
-                OrderResponse.forAdmin(orderLifecycle.cancelForAdmin(admin.getId(), orderId))));
+        Order cancelled = orderLifecycle.cancelForAdmin(admin.getId(), orderId);
+        if (shiprocketOrderService != null) {
+            shiprocketOrderService.cancelInShiprocketAsync(cancelled);
+        }
+        return ResponseEntity.ok(ApiResponse.ok("Order cancelled", OrderResponse.forAdmin(cancelled)));
     }
 
     @PostMapping("/{orderId}/confirm")

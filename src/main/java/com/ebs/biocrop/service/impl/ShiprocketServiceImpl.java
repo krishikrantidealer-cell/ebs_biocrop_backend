@@ -666,6 +666,35 @@ public class ShiprocketServiceImpl implements ShiprocketService {
         return body != null ? body : "{}";
     }
 
+    @Override
+    public boolean cancelOrder(long shiprocketOrderId) {
+        if (shiprocketOrderId <= 0 || !isConfigured()) return false;
+        String token = getAuthToken();
+        if (token == null) return false;
+        try {
+            String json = objectMapper.writeValueAsString(Map.of("ids", List.of(shiprocketOrderId)));
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(baseUrl + "/orders/cancel"))
+                    .version(HttpClient.Version.HTTP_1_1)
+                    .header("Content-Type", "application/json")
+                    .header("Accept", "application/json")
+                    .header("User-Agent", "EBSKrishiDukaan/1.0")
+                    .header("Authorization", "Bearer " + token)
+                    .timeout(Duration.ofSeconds(12))
+                    .POST(HttpRequest.BodyPublishers.ofString(json, StandardCharsets.UTF_8))
+                    .build();
+            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            if (response.statusCode() >= 200 && response.statusCode() < 300) {
+                log.info("Cancelled Shiprocket order [{}]", shiprocketOrderId);
+                return true;
+            }
+            log.warn("Shiprocket cancelOrder [{}] returned status [{}]: {}", shiprocketOrderId, response.statusCode(), response.body());
+        } catch (Exception ex) {
+            log.warn("Shiprocket cancelOrder [{}] failed: {}", shiprocketOrderId, ex.getMessage());
+        }
+        return false;
+    }
+
     private String sendShiprocketGet(String path) {
         String token = getAuthToken();
         if (token == null) return null;
