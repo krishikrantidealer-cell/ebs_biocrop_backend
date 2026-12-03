@@ -910,7 +910,11 @@ public class FastrrCheckoutServiceImpl implements FastrrCheckoutService {
         snap.setAddress2(firstNonBlank(asString(shippingMap.get("address2")), asString(shippingMap.get("line2"))));
         snap.setCityTehsil(firstNonBlank(asString(shippingMap.get("city")), ""));
         snap.setDistrict(asString(shippingMap.get("district")));
-        snap.setState(firstNonBlank(asString(shippingMap.get("state")), asString(shippingMap.get("province")), ""));
+        snap.setState(firstNonBlank(
+                asString(shippingMap.get("state")),
+                asString(shippingMap.get("state_name")),
+                asString(shippingMap.get("province")),
+                ""));
         snap.setPincode(firstNonBlank(asString(shippingMap.get("pincode")), asString(shippingMap.get("zip")), ""));
         snap.setCountry(firstNonBlank(asString(shippingMap.get("country")), "India"));
         return snap;

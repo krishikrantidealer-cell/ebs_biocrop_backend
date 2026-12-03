@@ -319,6 +319,20 @@ public class ShiprocketServiceImpl implements ShiprocketService {
         String state = address == null ? null : address.getState();
         String village = address == null ? null : address.getVillageArea();
 
+        if (!assignAwbNow) {
+            if ((state == null || state.isBlank()) && pincode != null) {
+                state = inferIndianStateFromPincode(pincode);
+            }
+            if ((city == null || city.isBlank()) && state != null && !state.isBlank()) {
+                city = (address != null && address.getDistrict() != null && !address.getDistrict().isBlank())
+                        ? address.getDistrict()
+                        : state;
+            }
+            if ((village == null || village.isBlank()) && city != null && !city.isBlank()) {
+                village = city;
+            }
+        }
+
         String externalOrderId = packageDetails != null && packageDetails.getBookingReference() != null
                 ? packageDetails.getBookingReference()
                 : fulfillment != null && fulfillment.getId() != null
@@ -488,6 +502,33 @@ public class ShiprocketServiceImpl implements ShiprocketService {
 
     private boolean isPositive(Double value) {
         return value != null && Double.isFinite(value) && value > 0;
+    }
+
+    private String inferIndianStateFromPincode(String pincode) {
+        String digits = pincode == null ? "" : pincode.replaceAll("\\D", "");
+        if (digits.length() < 2) return null;
+        int prefix = Integer.parseInt(digits.substring(0, 2));
+        if (prefix == 11) return "Delhi";
+        if (prefix == 12 || prefix == 13) return "Haryana";
+        if (prefix >= 14 && prefix <= 16) return "Punjab";
+        if (prefix == 17) return "Himachal Pradesh";
+        if (prefix == 18 || prefix == 19) return "Jammu and Kashmir";
+        if (prefix >= 20 && prefix <= 28) return "Uttar Pradesh";
+        if (prefix >= 30 && prefix <= 34) return "Rajasthan";
+        if (prefix >= 36 && prefix <= 39) return "Gujarat";
+        if (prefix >= 40 && prefix <= 44) return "Maharashtra";
+        if (prefix >= 45 && prefix <= 48) return "Madhya Pradesh";
+        if (prefix == 49) return "Chhattisgarh";
+        if (prefix >= 50 && prefix <= 53) return "Telangana";
+        if (prefix >= 56 && prefix <= 59) return "Karnataka";
+        if (prefix >= 60 && prefix <= 64) return "Tamil Nadu";
+        if (prefix >= 67 && prefix <= 69) return "Kerala";
+        if (prefix >= 70 && prefix <= 74) return "West Bengal";
+        if (prefix >= 75 && prefix <= 77) return "Odisha";
+        if (prefix == 78) return "Assam";
+        if (prefix == 79) return "Meghalaya";
+        if (prefix >= 80 && prefix <= 85) return "Bihar";
+        return null;
     }
 
     private record AwbAssignment(String awbCode, String courierName) {}
