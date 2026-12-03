@@ -729,7 +729,7 @@ public class AdminProductServiceImpl implements AdminProductService {
                 if (product.getProductImages() != null && product.getSellerId() != null) {
                     for (ProductImage image : product.getProductImages()) {
                         try {
-                            imageStorage.deleteImageVariants(product.getSellerId(), actualId, image);
+                            imageStorage.deleteImageVariants(sellerFolder(product), actualId, image);
                         } catch (Exception ignored) {}
                     }
                 }
@@ -953,9 +953,7 @@ public class AdminProductServiceImpl implements AdminProductService {
         }
 
 
-        String sellerFolder = (product.getSellerId() != null && !product.getSellerId().isBlank())
-                ? product.getSellerId().trim()
-                : "platform";
+        String sellerFolder = sellerFolder(product);
 
         if (files.stream().anyMatch(file -> file == null || file.isEmpty())) {
             throw new AppException("Uploaded image files must not be empty", HttpStatus.BAD_REQUEST);
@@ -1002,10 +1000,11 @@ public class AdminProductServiceImpl implements AdminProductService {
             Product product,
             List<ProductImage> uploadedImages,
             RuntimeException failure) {
+        String folder = sellerFolder(product);
         for (ProductImage image : uploadedImages) {
             try {
                 imageStorage.deleteImageVariants(
-                        product.getSellerId(),
+                        folder,
                         product.getId(),
                         image);
             } catch (RuntimeException cleanupFailure) {
@@ -1060,14 +1059,21 @@ public class AdminProductServiceImpl implements AdminProductService {
         Product saved = saveAndInvalidatePublicCatalog(product);
 
         // Delete from GCS only after MongoDB no longer references these images.
+        String folder = sellerFolder(product);
         for (ProductImage image : imagesToDelete) {
             imageStorage.deleteImageVariants(
-                    product.getSellerId(),
+                    folder,
                     product.getId(),
                     image);
         }
 
         return saved;
+    }
+
+    private String sellerFolder(Product product) {
+        return (product.getSellerId() != null && !product.getSellerId().isBlank())
+                ? product.getSellerId().trim()
+                : "platform";
     }
 
     private Product saveAndInvalidatePublicCatalog(Product product) {

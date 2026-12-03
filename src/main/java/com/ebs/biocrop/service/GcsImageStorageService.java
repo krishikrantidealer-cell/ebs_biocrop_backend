@@ -334,19 +334,22 @@ public class GcsImageStorageService {
             String productId,
             ProductImage image) {
 
-        requireSafeSegment(sellerId, "Seller ID");
+        String effectiveSellerId = (sellerId == null || sellerId.isBlank())
+                ? "platform"
+                : sellerId.trim();
+        requireSafeSegment(effectiveSellerId, "Seller ID");
         requireSafeSegment(productId, "Product ID");
 
         if (image == null) {
             return;
         }
 
-        for (String objectName : List.of(
+        for (String objectName : new String[] {
                 image.getOriginalObjectName(),
                 image.getMidObjectName(),
-                image.getLowObjectName())) {
+                image.getLowObjectName()}) {
 
-            if (belongsToProduct(productId, objectName)) {
+            if (objectName != null && belongsToProduct(productId, objectName)) {
                 storage.delete(bucketName, objectName);
             }
         }
@@ -357,7 +360,10 @@ public class GcsImageStorageService {
             String productId,
             String objectName) {
 
-        requireSafeSegment(sellerId, "Seller ID");
+        String effectiveSellerId = (sellerId == null || sellerId.isBlank())
+                ? "platform"
+                : sellerId.trim();
+        requireSafeSegment(effectiveSellerId, "Seller ID");
         requireSafeSegment(productId, "Product ID");
 
         if (!belongsToProduct(productId, objectName)) {
