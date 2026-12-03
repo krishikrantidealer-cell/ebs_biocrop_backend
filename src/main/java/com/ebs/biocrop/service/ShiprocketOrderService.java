@@ -102,7 +102,9 @@ public class ShiprocketOrderService {
             return;
         }
         List<String> orderIds = orders.stream()
-                .filter(o -> o != null && hasText(o.getId()) && OrderStatus.CONFIRMED.name().equalsIgnoreCase(o.getOverallStatus()))
+                .filter(o -> o != null && hasText(o.getId())
+                        && (OrderStatus.CONFIRMED.name().equalsIgnoreCase(o.getOverallStatus())
+                        || OrderStatus.PENDING.name().equalsIgnoreCase(o.getOverallStatus())))
                 .map(Order::getId)
                 .toList();
         if (orderIds.isEmpty()) {
