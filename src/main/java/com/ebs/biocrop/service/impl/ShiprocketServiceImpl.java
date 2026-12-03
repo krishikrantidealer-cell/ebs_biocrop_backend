@@ -439,8 +439,34 @@ public class ShiprocketServiceImpl implements ShiprocketService {
                 }
                 if (response.statusCode() >= 200 && response.statusCode() < 300) {
                     JsonNode root = objectMapper.readTree(response.body());
-                    long srOrderId = root.path("order_id").asLong();
-                    long shipmentId = root.path("shipment_id").asLong();
+                    long srOrderId = root.path("order_id").asLong(0L);
+                    long shipmentId = root.path("shipment_id").asLong(0L);
+
+                    // Shiprocket returns HTTP 200 with no order_id when pickup_location does not match,
+                    // along with the valid pickup locations in data.data[].pickup_location.
+                    if (srOrderId <= 0 || shipmentId <= 0) {
+                        log.warn("Shiprocket adhoc order returned 200 without order_id/shipment_id: {}", response.body());
+                        String resolvedPickup = extractValidPickupLocation(root);
+                        if (resolvedPickup != null && !resolvedPickup.equals(payload.get("pickup_location"))) {
+                            log.info("Retrying Shiprocket adhoc order [{}] with Shiprocket pickup_location [{}]",
+                                    order.getOrderNumber(), resolvedPickup);
+                            payload.put("pickup_location", resolvedPickup);
+                            response = sendAdhocOrderRequest(objectMapper.writeValueAsString(payload), token);
+                            if (response.statusCode() >= 200 && response.statusCode() < 300) {
+                                root = objectMapper.readTree(response.body());
+                                srOrderId = root.path("order_id").asLong(0L);
+                                shipmentId = root.path("shipment_id").asLong(0L);
+                            }
+                        }
+                    }
+
+                    if (srOrderId <= 0 || shipmentId <= 0) {
+                        String srMessage = root.path("message").asText("Shiprocket did not return order_id/shipment_id");
+                        log.warn("Shiprocket adhoc order creation rejected for [{}]: {} | body={}",
+                                order.getOrderNumber(), srMessage, response.body());
+                        throw new AppException("Shiprocket rejected order: " + srMessage, HttpStatus.BAD_GATEWAY);
+                    }
+
                     String status = root.path("status").asText("NEW");
 
                     String awbCode = null;
@@ -510,6 +536,27 @@ public class ShiprocketServiceImpl implements ShiprocketService {
                 .POST(HttpRequest.BodyPublishers.ofString(json, StandardCharsets.UTF_8))
                 .build();
         return httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+    }
+
+    private String extractValidPickupLocation(JsonNode root) {
+        if (root == null) return null;
+        JsonNode list = root.path("data").path("data");
+        if (!list.isArray()) {
+            list = root.path("data").path("shipping_address");
+        }
+        if (list.isArray()) {
+            for (JsonNode item : list) {
+                if (item.path("is_primary_location").asInt(0) == 1) {
+                    String loc = item.path("pickup_location").asText("");
+                    if (!loc.isBlank()) return loc;
+                }
+            }
+            for (JsonNode item : list) {
+                String loc = item.path("pickup_location").asText("");
+                if (!loc.isBlank()) return loc;
+            }
+        }
+        return null;
     }
 
     private void evictCachedToken() {
