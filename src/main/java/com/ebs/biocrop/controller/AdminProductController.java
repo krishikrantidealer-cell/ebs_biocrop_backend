@@ -138,7 +138,7 @@ public class AdminProductController {
         AdminProductWriteRequest productRequest = parseAndValidateProductRequest(request);
         List<MultipartFile> files = extractImageFiles(request);
         if (!files.isEmpty()) {
-            rateLimitGuard.enforce("admin-product-image-upload", admin.getId(), 10, Duration.ofMinutes(1));
+            rateLimitGuard.enforce("admin-product-image-upload", admin.getId(), 30, Duration.ofMinutes(1));
         }
         return ResponseEntity.status(201).body(ApiResponse.ok("Product created",
                 managementResponse(products.create(admin.getId(), productRequest, files))));
@@ -316,7 +316,7 @@ public class AdminProductController {
             @AuthenticationPrincipal CustomUserDetails admin,
             @PathVariable String productId,
             @RequestPart("files") List<MultipartFile> files) {
-        rateLimitGuard.enforce("admin-product-image-upload", admin.getId(), 10, Duration.ofMinutes(1));
+        rateLimitGuard.enforce("admin-product-image-upload", admin.getId(), 30, Duration.ofMinutes(1));
 
         Product updated = products.addImages(productId, files);
 
