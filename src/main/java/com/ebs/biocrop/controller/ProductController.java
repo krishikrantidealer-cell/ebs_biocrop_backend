@@ -138,7 +138,8 @@ public class ProductController {
             @RequestParam(required = false) Integer size) {
         int resolvedPage = PageRequestSupport.resolvePageNumber(page);
         int resolvedSize = PageRequestSupport.resolvePageSize(page, size);
-        return pageResponse("search=" + q + "|page=" + resolvedPage + "|size=" + resolvedSize,
+        String normalizedKey = q == null ? "" : q.trim().toLowerCase();
+        return pageResponse("search=" + normalizedKey + "|page=" + resolvedPage + "|size=" + resolvedSize,
                 () -> productCatalog.search(q, resolvedPage, resolvedSize), "Products retrieved successfully");
     }
 
