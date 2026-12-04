@@ -172,4 +172,13 @@ public class AuthController {
         return ResponseEntity.ok(ApiResponse.ok("Password reset successfully", null));
     }
 
+    @PostMapping("/logout")
+    @Operation(summary = "Logout and revoke active JWT tokens")
+    public ResponseEntity<ApiResponse<Void>> logout(Authentication authentication) {
+        if (authentication != null && authentication.getName() != null) {
+            authService.logout(authentication.getName());
+        }
+        return ResponseEntity.ok(ApiResponse.ok("Logged out successfully", null));
+    }
+
 }

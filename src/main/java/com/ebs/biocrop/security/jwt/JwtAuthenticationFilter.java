@@ -49,7 +49,13 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
         String jwt = getJwtFromRequest(request);
         if (jwt != null) {
+            boolean isPublicEndpoint = isPublicReadOrGuestPath(request.getRequestURI(), request.getMethod());
             if (!StringUtils.hasText(jwt) || !tokenProvider.validateToken(jwt) || !tokenProvider.isAccessToken(jwt)) {
+                if (isPublicEndpoint) {
+                    SecurityContextHolder.clearContext();
+                    filterChain.doFilter(request, response);
+                    return;
+                }
                 rejectInvalidToken(request, response);
                 return;
             }
@@ -59,11 +65,21 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                         ? userDetailsService.loadUserById(userId)
                         : userDetailsService.loadUserByUsername(tokenProvider.getPhoneNumberFromToken(jwt));
                 if (!userDetails.isEnabled()) {
+                    if (isPublicEndpoint) {
+                        SecurityContextHolder.clearContext();
+                        filterChain.doFilter(request, response);
+                        return;
+                    }
                     rejectInvalidToken(request, response);
                     return;
                 }
                 if (userDetails instanceof com.ebs.biocrop.security.user.CustomUserDetails customUser
                         && tokenProvider.getTokenVersionFromToken(jwt) != customUser.getTokenVersion()) {
+                    if (isPublicEndpoint) {
+                        SecurityContextHolder.clearContext();
+                        filterChain.doFilter(request, response);
+                        return;
+                    }
                     rejectInvalidToken(request, response);
                     return;
                 }
@@ -73,12 +89,40 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 SecurityContextHolder.getContext().setAuthentication(authentication);
             } catch (Exception ex) {
                 log.warn("Could not authenticate supplied bearer token for {}", request.getRequestURI());
+                if (isPublicEndpoint) {
+                    SecurityContextHolder.clearContext();
+                    filterChain.doFilter(request, response);
+                    return;
+                }
                 rejectInvalidToken(request, response);
                 return;
             }
         }
 
         filterChain.doFilter(request, response);
+    }
+
+    private boolean isPublicReadOrGuestPath(String uri, String method) {
+        if (uri == null) return false;
+        if (uri.startsWith("/api/v1/fastrr/")
+                || uri.startsWith("/api/v1/translate/")
+                || uri.startsWith("/api/v1/auth/otp/")
+                || uri.startsWith("/api/v1/auth/token/")
+                || uri.equals("/api/v1/auth/logout")) {
+            return true;
+        }
+        if ("GET".equalsIgnoreCase(method)) {
+            return uri.startsWith("/api/v1/products")
+                    || uri.startsWith("/api/v1/categories")
+                    || uri.startsWith("/api/v1/collections")
+                    || uri.startsWith("/api/v1/banners")
+                    || uri.startsWith("/api/v1/technical-names")
+                    || uri.startsWith("/api/v1/variant-labels")
+                    || uri.startsWith("/api/v1/blogs")
+                    || uri.startsWith("/api/v1/locations")
+                    || uri.equals("/api/v1/health");
+        }
+        return false;
     }
 
     private void rejectInvalidToken(HttpServletRequest request, HttpServletResponse response) throws IOException, ServletException {

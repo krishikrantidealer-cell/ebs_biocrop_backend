@@ -19,6 +19,7 @@ public interface AuthService {
     AuthResponse loginWithPassword(String email, String password);
 
     void setupPassword(String identifier, String newPassword);
+    void logout(String identifier);
 
     void sendPasswordReset(String email);
 

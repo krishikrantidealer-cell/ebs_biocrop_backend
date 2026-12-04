@@ -207,6 +207,16 @@ public class AuthServiceImpl implements AuthService {
     }
 
     @Override
+    public void logout(String identifier) {
+        if (identifier == null || identifier.isBlank()) return;
+        findByIdentifier(identifier).ifPresent(user -> {
+            user.incrementTokenVersion();
+            user.setUpdatedAt(LocalDateTime.now());
+            userRepository.save(user);
+        });
+    }
+
+    @Override
     public void sendPasswordReset(String email) {
         userRepository.findByEmailIgnoreCase(email.trim().toLowerCase()).filter(this::isPrivileged)
                 .filter(user -> !Boolean.TRUE.equals(user.getIsDeleted()) && !Boolean.TRUE.equals(user.getIsBlocked()))
