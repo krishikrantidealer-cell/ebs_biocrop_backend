@@ -916,6 +916,76 @@ public class AdminProductServiceImpl implements AdminProductService {
         return saveAndInvalidatePublicCatalog(product);
     }
 
+    @Override
+    public int bulkAssignCollections(List<BulkProductCollectionUpdate> updates) {
+        if (updates == null || updates.isEmpty()) return 0;
+
+        Map<String, ProductCollection> activeCollections = collections.findAll().stream()
+                .filter(c -> Boolean.TRUE.equals(c.getIsActive()) && c.getId() != null)
+                .collect(Collectors.toMap(ProductCollection::getId, Function.identity(), (a, b) -> a));
+
+        List<String> productIds = updates.stream()
+                .map(BulkProductCollectionUpdate::productId)
+                .filter(id -> id != null && !id.isBlank())
+                .distinct()
+                .toList();
+
+        Map<String, Product> productById = new java.util.HashMap<>();
+        products.findAllById(productIds).forEach(p -> {
+            if (!Boolean.TRUE.equals(p.getIsDeleted())) {
+                productById.put(p.getId(), p);
+            }
+        });
+
+        LocalDateTime now = LocalDateTime.now();
+        List<Product> toSave = new ArrayList<>();
+        for (BulkProductCollectionUpdate item : updates) {
+            if (item.productId() == null) continue;
+            Product product = productById.get(item.productId());
+            if (product == null) continue;
+
+            Set<String> collectionIds = normalizeObjectIds(
+                    item.collectionIds() != null ? item.collectionIds() : List.of(), "collection");
+            Set<String> subCollectionIds = normalizeObjectIds(
+                    item.subCollectionIds() != null ? item.subCollectionIds() : List.of(), "subcollection");
+
+            List<String> assigned = new ArrayList<>();
+            List<String> assignedSubs = new ArrayList<>();
+            for (String collectionId : collectionIds) {
+                ProductCollection collection = activeCollections.get(collectionId);
+                if (collection == null) {
+                    throw new AppException("Every selected collection must exist and be active", HttpStatus.BAD_REQUEST);
+                }
+                assigned.add(collectionId);
+                if (collection.getSubCollections() == null) continue;
+                for (String subId : subCollectionIds) {
+                    boolean found = collection.getSubCollections().stream()
+                            .anyMatch(s -> s.getId() != null
+                                    && subId.equals(s.getId().toHexString())
+                                    && Boolean.TRUE.equals(s.getIsActive()));
+                    if (found) assignedSubs.add(subId);
+                }
+            }
+            if (assignedSubs.size() != subCollectionIds.size()) {
+                throw new AppException(
+                        "Every selected subcollection must belong to one of the selected active collections",
+                        HttpStatus.BAD_REQUEST);
+            }
+            assigned.addAll(assignedSubs);
+            product.setAssignedCollections(assigned.stream().distinct().toList());
+            product.setUpdatedAt(now);
+            toSave.add(product);
+        }
+
+        if (toSave.isEmpty()) return 0;
+        products.saveAll(toSave);
+        invalidatePublicCatalog();
+        int updatedCount = toSave.size();
+        runAfterCommit(() -> webSocketService.broadcast("products:update",
+                Map.of("action", "BULK_COLLECTION_UPDATE", "count", updatedCount)));
+        return updatedCount;
+    }
+
     private Set<String> normalizeObjectIds(List<String> ids, String label) {
         Set<String> normalized = new java.util.LinkedHashSet<>();
         for (String id : ids) {

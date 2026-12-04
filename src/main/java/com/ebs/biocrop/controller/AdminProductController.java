@@ -307,6 +307,23 @@ public class AdminProductController {
                 managementResponse(products.assignCollections(productId, request))));
     }
 
+    public record BulkCollectionAssignmentRequest(
+            List<AdminProductService.BulkProductCollectionUpdate> updates
+    ) {}
+
+    // Bulk assign/unassign products to collections in a single atomic request
+    @PutMapping("/collections/bulk")
+    @PreAuthorize("@permissionGuard.has(authentication, 'CATALOG_MANAGE')")
+    @Operation(summary = "Bulk replace collection and subcollection assignments for multiple products")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> bulkUpdateProductCollections(
+            @AuthenticationPrincipal CustomUserDetails admin,
+            @RequestBody BulkCollectionAssignmentRequest request) {
+        rateLimitGuard.enforce("admin-product-write", admin.getId(), 60, Duration.ofMinutes(1));
+        int updatedCount = products.bulkAssignCollections(request != null ? request.updates() : List.of());
+        return ResponseEntity.ok(ApiResponse.ok("Bulk product collections updated",
+                Map.of("updatedCount", updatedCount)));
+    }
+
     // Upload 1 to 6 product images in one batch
     @PostMapping(
             value = "/{productId}/images",

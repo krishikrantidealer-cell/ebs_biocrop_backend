@@ -36,6 +36,9 @@ public interface AdminProductService {
     Product setAvailability(String id, boolean available);
     Product setFeatured(String id, boolean featured);
     Product assignCollections(String productId, ProductCollectionAssignmentRequest request);
+    int bulkAssignCollections(List<BulkProductCollectionUpdate> updates);
     Product addImages(String productId, List<MultipartFile> files);
     Product deleteImages(String productId, List<String> imageIds);
+
+    record BulkProductCollectionUpdate(String productId, List<String> collectionIds, List<String> subCollectionIds) {}
 }
