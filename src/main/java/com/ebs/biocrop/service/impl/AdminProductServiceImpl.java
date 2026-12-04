@@ -32,6 +32,8 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.LocalDateTime;
 import java.io.IOException;
@@ -1083,7 +1085,7 @@ public class AdminProductServiceImpl implements AdminProductService {
             throw new AppException("SKU is already in use", HttpStatus.CONFLICT);
         }
         invalidatePublicCatalog();
-        webSocketService.broadcast("products:update", saved);
+        runAfterCommit(() -> webSocketService.broadcast("products:update", saved));
         if (fastrrCatalogSyncService != null) {
             fastrrCatalogSyncService.syncProductAsync(saved);
         }
@@ -1091,8 +1093,21 @@ public class AdminProductServiceImpl implements AdminProductService {
     }
 
     private void invalidatePublicCatalog() {
-        redisCache.invalidateRegion("public-products");
-        redisCache.invalidateRegion("public-collections");
+        redisCache.invalidateRegionAfterCommit("public-products");
+        redisCache.invalidateRegionAfterCommit("public-collections");
+    }
+
+    private void runAfterCommit(Runnable action) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            action.run();
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                action.run();
+            }
+        });
     }
 
     private Product findProduct(String id) {
