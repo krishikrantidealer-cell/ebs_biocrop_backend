@@ -30,9 +30,11 @@ public class GcsImageStorageService {
      * 7-day validity) so repeat list calls sign nothing.
      */
     private static final long SIGNED_URL_CACHE_TTL_MS = TimeUnit.HOURS.toMillis(12);
+    private static final long SIGNING_COOLDOWN_MS = TimeUnit.MINUTES.toMillis(30);
     private static final int SIGNED_URL_CACHE_MAX = 50_000;
     private record CachedSignedUrl(String url, long expiresAtMs) { }
     private final ConcurrentHashMap<String, CachedSignedUrl> signedUrlCache = new ConcurrentHashMap<>();
+    private volatile long signingDisabledUntilMs = 0L;
 
     private String signCached(String objectName) {
         long now = System.currentTimeMillis();
@@ -40,18 +42,25 @@ public class GcsImageStorageService {
         if (cached != null && cached.expiresAtMs() > now) {
             return cached.url();
         }
-        try {
-            String url = storage.signUrl(BlobInfo.newBuilder(bucketName, objectName).build(), 7, TimeUnit.DAYS,
-                    Storage.SignUrlOption.withV4Signature()).toString();
-            if (signedUrlCache.size() >= SIGNED_URL_CACHE_MAX) {
-                signedUrlCache.entrySet().removeIf(e -> e.getValue().expiresAtMs() <= now);
-                if (signedUrlCache.size() >= SIGNED_URL_CACHE_MAX) signedUrlCache.clear();
-            }
-            signedUrlCache.put(objectName, new CachedSignedUrl(url, now + SIGNED_URL_CACHE_TTL_MS));
-            return url;
-        } catch (Exception ex) {
-            return "https://storage.googleapis.com/" + bucketName + "/" + objectName;
+        String fallbackUrl = "https://storage.googleapis.com/" + bucketName + "/" + objectName;
+        if (signingDisabledUntilMs > now) {
+            return fallbackUrl;
         }
+        String resolvedUrl;
+        try {
+            resolvedUrl = storage.signUrl(BlobInfo.newBuilder(bucketName, objectName).build(), 7, TimeUnit.DAYS,
+                    Storage.SignUrlOption.withV4Signature()).toString();
+        } catch (Exception ex) {
+            // Avoid repeating remote IAM signBlob failures on every catalog item
+            signingDisabledUntilMs = now + SIGNING_COOLDOWN_MS;
+            resolvedUrl = fallbackUrl;
+        }
+        if (signedUrlCache.size() >= SIGNED_URL_CACHE_MAX) {
+            signedUrlCache.entrySet().removeIf(e -> e.getValue().expiresAtMs() <= now);
+            if (signedUrlCache.size() >= SIGNED_URL_CACHE_MAX) signedUrlCache.clear();
+        }
+        signedUrlCache.put(objectName, new CachedSignedUrl(resolvedUrl, now + SIGNED_URL_CACHE_TTL_MS));
+        return resolvedUrl;
     }
 
     public GcsImageStorageService(
