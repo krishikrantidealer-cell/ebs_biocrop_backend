@@ -582,8 +582,6 @@ public class FastrrCheckoutServiceImpl implements FastrrCheckoutService {
                 totalList = totalList.add(lineList);
                 totalDiscount = totalDiscount.add(lineDiscount);
                 orderTotal = orderTotal.add(lineTotal);
-
-                decrementStock(product, variant, quantity);
             }
 
             fulfillment.setSellerWillGet(totalSellerWillGet.setScale(2, RoundingMode.HALF_UP));
@@ -667,8 +665,10 @@ public class FastrrCheckoutServiceImpl implements FastrrCheckoutService {
             order.setStatusHistory(List.of(event));
 
             Order saved;
+            boolean insertedNewOrder = false;
             try {
                 saved = orderRepository.save(order);
+                insertedNewOrder = true;
             } catch (org.springframework.dao.DuplicateKeyException dupEx) {
                 Order concurrent = mongoTemplate.findOne(
                         Query.query(new Criteria().orOperator(
@@ -680,6 +680,11 @@ public class FastrrCheckoutServiceImpl implements FastrrCheckoutService {
                     saved = concurrent;
                 } else {
                     throw dupEx;
+                }
+            }
+            if (insertedNewOrder) {
+                for (ResolvedCartEntry entry : sellerLines) {
+                    decrementStock(entry.product(), entry.variant(), entry.quantity());
                 }
             }
             savedOrders.add(saved);

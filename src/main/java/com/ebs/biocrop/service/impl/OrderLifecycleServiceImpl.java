@@ -1041,7 +1041,8 @@ public class OrderLifecycleServiceImpl implements OrderLifecycleService {
         if (!isPending && (!OrderStatus.PENDING_PAYMENT.name().equals(order.getOverallStatus()) && !"AWAITING_ADVANCE_PAYMENT".equals(order.getOverallStatus())) && !unpaidCod) {
             throw new AppException("This order can only be cancelled while it is still PENDING", HttpStatus.CONFLICT);
         }
-        if (!isPending && order.getPayment() != null && order.getPayment().getAmountPaid().signum() > 0) {
+        if (order.getPayment() != null && order.getPayment().getAmountPaid() != null
+                && order.getPayment().getAmountPaid().signum() > 0) {
             throw new AppException("An order with captured money cannot be cancelled until refund processing is available", HttpStatus.CONFLICT);
         }
         boolean stockWasReserved = Boolean.TRUE.equals(order.getStockReserved());

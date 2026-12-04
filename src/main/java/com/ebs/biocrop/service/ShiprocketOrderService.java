@@ -565,7 +565,7 @@ public class ShiprocketOrderService {
         for (OrderItem item : order.getItems()) {
             if (hasText(item.getProductId()) && hasText(item.getVariantId()) && item.getQuantity() != null && item.getQuantity() > 0) {
                 Query q = Query.query(Criteria.where("_id").is(item.getProductId())
-                        .and("variants.variantId").is(item.getVariantId()));
+                        .and("variants._id").is(item.getVariantId()));
                 mongoTemplate.updateFirst(q, new Update().inc("variants.$.stock", item.getQuantity()), Product.class);
             }
         }

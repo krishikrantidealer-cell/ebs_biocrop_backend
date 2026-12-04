@@ -440,7 +440,7 @@ public class FastrrCatalogController {
             long numericVariantId;
             List<ProductVariant> variants = product.getVariants();
             if (variants != null && !variants.isEmpty()) {
-                int matchedIdx = 0;
+                int matchedIdx = variantId.isEmpty() ? 0 : -1;
                 if (!variantId.isEmpty()) {
                     for (int i = 0; i < variants.size(); i++) {
                         if (variantId.equals(variants.get(i).getId())) {
@@ -449,7 +449,16 @@ public class FastrrCatalogController {
                         }
                     }
                 }
-                numericVariantId = toFastrrVariantId(product, variants.get(matchedIdx), matchedIdx);
+                if (matchedIdx < 0) {
+                    return ResponseEntity.badRequest().body(ApiResponse.error("Variant not found: " + variantId));
+                }
+                ProductVariant chosenVariant = variants.get(matchedIdx);
+                int availableStock = chosenVariant.getStock() != null ? chosenVariant.getStock() : 0;
+                if (availableStock < quantity) {
+                    return ResponseEntity.badRequest().body(ApiResponse.error(
+                            "Insufficient stock for " + product.getTitle()));
+                }
+                numericVariantId = toFastrrVariantId(product, chosenVariant, matchedIdx + 1);
             } else {
                 numericVariantId = toFastrrProductId(product);
             }
@@ -531,8 +540,13 @@ public class FastrrCatalogController {
             }
         } else {
             List<String> headerNames = java.util.Collections.list(httpRequest.getHeaderNames());
-            log.info("[FASTRR-WEBHOOK] Received unsigned Fastrr webhook (bodyLen={}, headers={}); validating payload",
+            log.warn("[FASTRR-WEBHOOK] Rejected unsigned Fastrr webhook (bodyLen={}, headers={})",
                     rawBody.length(), headerNames);
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of(
+                    "status", "UNAUTHORIZED",
+                    "message", "Missing Fastrr webhook signature",
+                    "timestamp", Instant.now().toString()
+            ));
         }
 
         try {
