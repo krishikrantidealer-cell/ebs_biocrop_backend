@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 import java.net.URL;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 
 @Service
@@ -21,6 +22,37 @@ public class GcsImageStorageService {
 
     private final Storage storage;
     private final String bucketName;
+
+    /**
+     * Signed URLs are valid for 7 days, but on Cloud Run every storage.signUrl() call is a remote
+     * IAM signBlob request (~15-25 ms each). Listing hundreds of products x 3 image variants made
+     * catalog endpoints take ~45 s. Cache each object's signed URL for 12 hours (well inside the
+     * 7-day validity) so repeat list calls sign nothing.
+     */
+    private static final long SIGNED_URL_CACHE_TTL_MS = TimeUnit.HOURS.toMillis(12);
+    private static final int SIGNED_URL_CACHE_MAX = 50_000;
+    private record CachedSignedUrl(String url, long expiresAtMs) { }
+    private final ConcurrentHashMap<String, CachedSignedUrl> signedUrlCache = new ConcurrentHashMap<>();
+
+    private String signCached(String objectName) {
+        long now = System.currentTimeMillis();
+        CachedSignedUrl cached = signedUrlCache.get(objectName);
+        if (cached != null && cached.expiresAtMs() > now) {
+            return cached.url();
+        }
+        try {
+            String url = storage.signUrl(BlobInfo.newBuilder(bucketName, objectName).build(), 7, TimeUnit.DAYS,
+                    Storage.SignUrlOption.withV4Signature()).toString();
+            if (signedUrlCache.size() >= SIGNED_URL_CACHE_MAX) {
+                signedUrlCache.entrySet().removeIf(e -> e.getValue().expiresAtMs() <= now);
+                if (signedUrlCache.size() >= SIGNED_URL_CACHE_MAX) signedUrlCache.clear();
+            }
+            signedUrlCache.put(objectName, new CachedSignedUrl(url, now + SIGNED_URL_CACHE_TTL_MS));
+            return url;
+        } catch (Exception ex) {
+            return "https://storage.googleapis.com/" + bucketName + "/" + objectName;
+        }
+    }
 
     public GcsImageStorageService(
             Storage storage,
@@ -97,12 +129,7 @@ public class GcsImageStorageService {
     public String createCategoryImageReadUrl(String categoryId, String storageUri) {
         requireSafeSegment(categoryId, "Category ID");
         String objectName = categoryImageObjectName(categoryId, storageUri);
-        try {
-            return storage.signUrl(BlobInfo.newBuilder(bucketName, objectName).build(), 7, TimeUnit.DAYS,
-                    Storage.SignUrlOption.withV4Signature()).toString();
-        } catch (Exception ex) {
-            return "https://storage.googleapis.com/" + bucketName + "/" + objectName;
-        }
+        return signCached(objectName);
     }
 
     public void deleteCategoryImage(String categoryId, String storageUri) {
@@ -135,12 +162,7 @@ public class GcsImageStorageService {
         requireSafeSegment(bannerId, "Banner ID");
         String prefix = "gs://" + bucketName + "/";
         String objectName = storageUri.startsWith(prefix) ? storageUri.substring(prefix.length()) : storageUri;
-        try {
-            return storage.signUrl(BlobInfo.newBuilder(bucketName, objectName).build(), 7, TimeUnit.DAYS,
-                    Storage.SignUrlOption.withV4Signature()).toString();
-        } catch (Exception ex) {
-            return "https://storage.googleapis.com/" + bucketName + "/" + objectName;
-        }
+        return signCached(objectName);
     }
 
     public void deleteBannerImage(String bannerId, String storageUri) {
@@ -224,12 +246,7 @@ public class GcsImageStorageService {
         }
         requireSafeSegment(collectionId, "Collection ID");
         String objectName = collectionImageObjectName(collectionId, storageUri);
-        try {
-            return storage.signUrl(BlobInfo.newBuilder(bucketName, objectName).build(), 7, TimeUnit.DAYS,
-                    Storage.SignUrlOption.withV4Signature()).toString();
-        } catch (Exception ex) {
-            return "https://storage.googleapis.com/" + bucketName + "/" + objectName;
-        }
+        return signCached(objectName);
     }
 
     public void deleteCollectionImage(String storageUri) {
@@ -370,17 +387,7 @@ public class GcsImageStorageService {
             throw badRequest("Image object does not belong to this product");
         }
 
-        try {
-            URL signedUrl = storage.signUrl(
-                    BlobInfo.newBuilder(bucketName, objectName).build(),
-                    7,
-                    TimeUnit.DAYS,
-                    Storage.SignUrlOption.withV4Signature());
-
-            return signedUrl.toString();
-        } catch (Exception ex) {
-            return "https://storage.googleapis.com/" + bucketName + "/" + objectName;
-        }
+        return signCached(objectName);
     }
 
     /**
