@@ -121,7 +121,43 @@ public class TranslationService {
             String viaGoogle = translateViaGoogleCloud(targetLang, text);
             if (viaGoogle != null && !viaGoogle.isBlank()) return viaGoogle;
         }
+        String viaClients5 = translateViaGoogleClients5(targetLang, text);
+        if (viaClients5 != null && !viaClients5.isBlank() && !viaClients5.equals(text)) {
+            return viaClients5;
+        }
         return translateViaMyMemory(targetLang, text);
+    }
+
+    private String translateViaGoogleClients5(String targetLang, String text) {
+        try {
+            String url = "https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=en&tl="
+                    + URLEncoder.encode(targetLang, StandardCharsets.UTF_8)
+                    + "&q=" + URLEncoder.encode(text, StandardCharsets.UTF_8);
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create(url))
+                    .timeout(Duration.ofSeconds(3))
+                    .header("User-Agent", "Mozilla/5.0")
+                    .GET()
+                    .build();
+            HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+            if (resp.statusCode() >= 200 && resp.statusCode() < 300) {
+                JsonNode root = objectMapper.readTree(resp.body());
+                if (root.isArray() && !root.isEmpty()) {
+                    JsonNode first = root.get(0);
+                    if (first.isTextual()) {
+                        return first.asText();
+                    }
+                    if (first.isArray() && !first.isEmpty()) {
+                        return first.get(0).asText(text);
+                    }
+                }
+            } else {
+                log.warn("[TranslationService] clients5 HTTP {}: {}", resp.statusCode(), resp.body());
+            }
+        } catch (Exception ex) {
+            log.warn("[TranslationService] clients5 failed: {}", ex.getMessage());
+        }
+        return null;
     }
 
     private String translateViaGoogleCloud(String targetLang, String text) {
@@ -154,10 +190,12 @@ public class TranslationService {
         try {
             String url = "https://api.mymemory.translated.net/get?q="
                     + URLEncoder.encode(text, StandardCharsets.UTF_8)
-                    + "&langpair=en|" + URLEncoder.encode(targetLang, StandardCharsets.UTF_8);
+                    + "&langpair=en|" + URLEncoder.encode(targetLang, StandardCharsets.UTF_8)
+                    + "&de=support@ebskrishidukaan.com";
             HttpRequest req = HttpRequest.newBuilder()
                     .uri(URI.create(url))
                     .timeout(Duration.ofSeconds(3))
+                    .header("User-Agent", "EBS-Krishi-Dukaan/1.0")
                     .GET()
                     .build();
             HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
@@ -167,8 +205,13 @@ public class TranslationService {
                 if (!translated.isBlank() && !translated.toUpperCase(Locale.ROOT).contains("MYMEMORY WARNING")) {
                     return translated;
                 }
+                log.warn("[TranslationService] MyMemory warning/empty: {}", translated);
+            } else {
+                log.warn("[TranslationService] MyMemory HTTP {}", resp.statusCode());
             }
-        } catch (Exception ignored) { }
+        } catch (Exception ex) {
+            log.warn("[TranslationService] MyMemory failed: {}", ex.getMessage());
+        }
         return text;
     }
 
