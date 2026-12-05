@@ -154,6 +154,7 @@ public class RealtimeWebSocketHandler extends TextWebSocketHandler {
                         || eventName.startsWith("inventory:")
                         || eventName.startsWith("banners:")
                         || eventName.startsWith("technical-names:")
+                        || eventName.equals("merchandising:published")
         );
     }
 

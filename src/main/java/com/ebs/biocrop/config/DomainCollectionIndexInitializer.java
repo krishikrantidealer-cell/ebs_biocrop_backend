@@ -73,6 +73,18 @@ public class DomainCollectionIndexInitializer implements ApplicationRunner {
                 new Index().on("isActive", Sort.Direction.ASC).on("priority", Sort.Direction.ASC)
                         .on("name", Sort.Direction.ASC).named("collection_active_priority_idx"));
 
+        ensure("merchandising_surfaces", "uniq_merch_surface_key", Map.of("surfaceKey", 1),
+                new Index().on("surfaceKey", Sort.Direction.ASC).unique().named("uniq_merch_surface_key"));
+        ensure("merchandising_surfaces", "idx_merch_type_order", Map.of("surfaceType", 1, "sectionOrder", 1),
+                new Index().on("surfaceType", Sort.Direction.ASC).on("sectionOrder", Sort.Direction.ASC)
+                        .named("idx_merch_type_order"));
+        ensure("merchandising_surfaces", "idx_merch_product_lookup", Map.of("publishedPlacements.productId", 1),
+                new Index().on("publishedPlacements.productId", Sort.Direction.ASC)
+                        .named("idx_merch_product_lookup"));
+        ensure("merchandising_snapshots", "idx_merch_snap_surface_ver", Map.of("surfaceKey", 1, "publishedVersion", -1),
+                new Index().on("surfaceKey", Sort.Direction.ASC).on("publishedVersion", Sort.Direction.DESC)
+                        .named("idx_merch_snap_surface_ver"));
+
         ensure("products", "uniq_product_sku", Map.of("sku", 1), new Index().on("sku", Sort.Direction.ASC)
                 .unique().named("uniq_product_sku"));
         ensure("products", "uniq_product_variant_sku", Map.of("variants.sku", 1),

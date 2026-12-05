@@ -74,6 +74,7 @@ public class SecurityConfig {
                         .requestMatchers("/api/v1/admin/orders/**").hasAnyRole("ADMIN", "SALES_AGENT")
                         .requestMatchers("/api/v1/admin/users/**").hasAnyRole("ADMIN", "SALES_AGENT")
                         .requestMatchers("/api/v1/admin/collections/**").hasAnyRole("ADMIN", "SALES_AGENT")
+                        .requestMatchers("/api/v1/admin/merchandising/**").hasAnyRole("ADMIN", "SALES_AGENT")
                         .requestMatchers("/api/v1/admin/categories/**", "/api/v1/admin/products/**", "/api/v1/admin/technical-names/**").hasAnyRole("ADMIN", "SALES_AGENT")
                         .requestMatchers(HttpMethod.GET, "/api/v1/seller/technical-names/**").hasAnyRole("SELLER", "ADMIN", "SALES_AGENT")
                         .requestMatchers(HttpMethod.POST, "/api/v1/variant-labels/**").hasAnyRole("SELLER", "ADMIN")
@@ -94,6 +95,7 @@ public class SecurityConfig {
                                 "/api/v1/products/**",
                                 "/api/v1/categories/**",
                                 "/api/v1/collections/**",
+                                "/api/v1/merchandising/**",
                                 "/api/v1/banners",
                                 "/api/v1/banners/**",
                                 "/api/v1/technical-names/**",

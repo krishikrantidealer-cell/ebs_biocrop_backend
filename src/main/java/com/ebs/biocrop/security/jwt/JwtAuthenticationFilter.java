@@ -115,6 +115,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             return uri.startsWith("/api/v1/products")
                     || uri.startsWith("/api/v1/categories")
                     || uri.startsWith("/api/v1/collections")
+                    || uri.startsWith("/api/v1/merchandising")
                     || uri.startsWith("/api/v1/banners")
                     || uri.startsWith("/api/v1/technical-names")
                     || uri.startsWith("/api/v1/variant-labels")
