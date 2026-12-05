@@ -570,6 +570,7 @@ public class FastrrCheckoutServiceImpl implements FastrrCheckoutService {
                             ? BigDecimal.valueOf(variant.getSwg()).setScale(2, RoundingMode.HALF_UP)
                             : BigDecimal.ZERO;
                     vs.setSwg(unitSwg);
+                    OrderItem.VariantSnapshot.applyPackageFromVariant(vs, variant);
                     item.setVariantSnapshot(vs);
                     BigDecimal lineSwg = unitSwg.multiply(BigDecimal.valueOf(quantity)).setScale(2, RoundingMode.HALF_UP);
                     item.setSellerWillGet(lineSwg);

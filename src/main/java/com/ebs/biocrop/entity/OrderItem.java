@@ -88,6 +88,10 @@ public class OrderItem {
         @Field(write = Field.Write.ALWAYS) private String packSizeUnit;
         @Field(write = Field.Write.ALWAYS) private Integer packQuantity;
         @Field(write = Field.Write.ALWAYS) private BigDecimal swg = BigDecimal.ZERO;
+        @Field(write = Field.Write.ALWAYS) private Double lengthCm;
+        @Field(write = Field.Write.ALWAYS) private Double breadthCm;
+        @Field(write = Field.Write.ALWAYS) private Double heightCm;
+        @Field(write = Field.Write.ALWAYS) private Double productWeightGrams;
 
         public String getLabel() { return label; }
         public void setLabel(String value) { label = value; }
@@ -101,5 +105,49 @@ public class OrderItem {
         public void setPackQuantity(Integer value) { packQuantity = value; }
         public BigDecimal getSwg() { return swg; }
         public void setSwg(BigDecimal value) { swg = value == null ? BigDecimal.ZERO : value; }
+        public Double getLengthCm() { return lengthCm; }
+        public void setLengthCm(Double value) { lengthCm = value; }
+        public Double getBreadthCm() { return breadthCm; }
+        public void setBreadthCm(Double value) { breadthCm = value; }
+        public Double getHeightCm() { return heightCm; }
+        public void setHeightCm(Double value) { heightCm = value; }
+        public Double getProductWeightGrams() { return productWeightGrams; }
+        public void setProductWeightGrams(Double value) { productWeightGrams = value; }
+
+        /** Copies normalized cm dimensions and gram weight from a catalog variant at checkout. */
+        public static void applyPackageFromVariant(VariantSnapshot snapshot, ProductVariant variant) {
+            if (snapshot == null || variant == null) return;
+            if (variant.getProductWeight() != null && Double.isFinite(variant.getProductWeight()) && variant.getProductWeight() > 0) {
+                String wUnit = variant.getProductWeightUnit() == null ? "g" : variant.getProductWeightUnit().trim().toLowerCase(java.util.Locale.ROOT);
+                double grams = "kg".equals(wUnit) ? variant.getProductWeight() * 1000.0 : variant.getProductWeight();
+                snapshot.setProductWeightGrams(Math.round(grams * 100.0) / 100.0);
+            }
+            if (variant.getDimensions() != null) {
+                for (ProductDimensions d : variant.getDimensions()) {
+                    if (d == null || d.getLength() == null || d.getWidth() == null || d.getHeight() == null) continue;
+                    if (d.getLength() <= 0 || d.getWidth() <= 0 || d.getHeight() <= 0) continue;
+                    double factor = toCmFactor(d.getUnit());
+                    snapshot.setLengthCm(round2(d.getLength() * factor));
+                    snapshot.setBreadthCm(round2(d.getWidth() * factor));
+                    snapshot.setHeightCm(round2(d.getHeight() * factor));
+                    break;
+                }
+            }
+        }
+
+        private static double toCmFactor(String unit) {
+            if (unit == null || unit.isBlank()) return 1.0;
+            String u = unit.trim().toLowerCase(java.util.Locale.ROOT);
+            return switch (u) {
+                case "mm", "millimeter", "millimeters" -> 0.1;
+                case "m", "meter", "meters" -> 100.0;
+                case "in", "inch", "inches" -> 2.54;
+                default -> 1.0; // cm
+            };
+        }
+
+        private static double round2(double v) {
+            return Math.round(v * 100.0) / 100.0;
+        }
     }
 }

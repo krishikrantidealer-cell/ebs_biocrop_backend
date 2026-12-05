@@ -686,6 +686,7 @@ public class OrderPlacementServiceImpl implements OrderPlacementService {
                 ? BigDecimal.valueOf(line.variant().getSwg()).setScale(2, RoundingMode.HALF_UP)
                 : BigDecimal.ZERO;
         variantSnapshot.setSwg(unitSwg);
+        OrderItem.VariantSnapshot.applyPackageFromVariant(variantSnapshot, line.variant());
         item.setVariantSnapshot(variantSnapshot);
         item.setSellerWillGet(unitSwg.multiply(BigDecimal.valueOf(line.quantity())).setScale(2, RoundingMode.HALF_UP));
         Order.ProductSnapshot snapshot = new Order.ProductSnapshot();

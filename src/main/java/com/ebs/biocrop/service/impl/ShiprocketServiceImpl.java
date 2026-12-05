@@ -5,8 +5,10 @@ import com.ebs.biocrop.dto.response.ShiprocketServiceabilityResponse;
 import com.ebs.biocrop.entity.Order;
 import com.ebs.biocrop.entity.OrderAddressSnapshot;
 import com.ebs.biocrop.entity.OrderItem;
-
+import com.ebs.biocrop.entity.Product;
+import com.ebs.biocrop.entity.ProductVariant;
 import com.ebs.biocrop.exception.AppException;
+import com.ebs.biocrop.repository.ProductRepository;
 import com.ebs.biocrop.service.ShiprocketService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -42,6 +44,9 @@ public class ShiprocketServiceImpl implements ShiprocketService {
     private final ObjectMapper objectMapper;
     private final StringRedisTemplate redisTemplate;
     private final HttpClient httpClient;
+
+    @Autowired(required = false)
+    private ProductRepository productRepository;
 
     @Value("${app.shiprocket.enabled:false}")
     private boolean enabled;
@@ -195,8 +200,8 @@ public class ShiprocketServiceImpl implements ShiprocketService {
     @Override
     public ShiprocketOrderResult createNewOrder(Order order) {
         List<OrderItem> items = order.getItems() != null ? order.getItems() : List.of();
-        Order.Shipment defaultPkg = buildDefaultPackage(order);
-        return doCreateShiprocketShipment(order, null, items, defaultPkg, false);
+        Order.Shipment pkg = resolvePackage(order, items);
+        return doCreateShiprocketShipment(order, null, items, pkg, false);
     }
 
     @Override
@@ -252,28 +257,128 @@ public class ShiprocketServiceImpl implements ShiprocketService {
         return null;
     }
 
-    private Order.Shipment buildDefaultPackage(Order order) {
+    /**
+     * Resolves actual Shiprocket package dimensions (cm) and weight (kg) from the ordered items'
+     * checkout snapshots, falling back to live catalog ProductVariant records for legacy orders
+     * and safe 15x12x10 cm / 0.5 kg defaults only when no catalog dimensions exist.
+     */
+    public Order.Shipment resolvePackage(Order order, List<OrderItem> items) {
         Order.Shipment pkg = new Order.Shipment();
-        double totalWeightKg = 0.5;
-        if (order.getItems() != null) {
-            double sum = 0;
-            for (OrderItem item : order.getItems()) {
-                int qty = item.getQuantity() != null && item.getQuantity() > 0 ? item.getQuantity() : 1;
-                sum += 0.5 * qty;
-            }
-            if (sum > 0) totalWeightKg = sum;
+        if (items == null || items.isEmpty()) {
+            pkg.setPackageWeightKg(0.5);
+            pkg.setLengthCm(15.0);
+            pkg.setBreadthCm(12.0);
+            pkg.setHeightCm(10.0);
+            return pkg;
         }
-        pkg.setPackageWeightKg(totalWeightKg);
-        pkg.setLengthCm(15.0);
-        pkg.setBreadthCm(12.0);
-        pkg.setHeightCm(10.0);
+
+        // Batch-load catalog products only for items missing snapshot dimensions or weight
+        Map<String, Product> productCache = new HashMap<>();
+        if (productRepository != null) {
+            Set<String> idsToLoad = new LinkedHashSet<>();
+            for (OrderItem item : items) {
+                if (item == null || item.getProductId() == null) continue;
+                OrderItem.VariantSnapshot vs = item.getVariantSnapshot();
+                boolean hasDims = vs != null && isPositive(vs.getLengthCm()) && isPositive(vs.getBreadthCm()) && isPositive(vs.getHeightCm());
+                boolean hasWeight = vs != null && ((vs.getSwg() != null && vs.getSwg().doubleValue() > 0) || isPositive(vs.getProductWeightGrams()));
+                if (!hasDims || !hasWeight) {
+                    idsToLoad.add(item.getProductId());
+                }
+            }
+            if (!idsToLoad.isEmpty()) {
+                for (Product p : productRepository.findAllById(idsToLoad)) {
+                    if (p != null && p.getId() != null) {
+                        productCache.put(p.getId(), p);
+                    }
+                }
+            }
+        }
+
+        double totalWeightKg = 0.0;
+        double maxLength = 0.0;
+        double maxBreadth = 0.0;
+        double totalHeight = 0.0;
+
+        for (OrderItem item : items) {
+            if (item == null) continue;
+            int qty = item.getQuantity() != null && item.getQuantity() > 0 ? item.getQuantity() : 1;
+
+            OrderItem.VariantSnapshot resolved = new OrderItem.VariantSnapshot();
+            OrderItem.VariantSnapshot vs = item.getVariantSnapshot();
+            if (vs != null) {
+                resolved.setSwg(vs.getSwg());
+                resolved.setProductWeightGrams(vs.getProductWeightGrams());
+                resolved.setLengthCm(vs.getLengthCm());
+                resolved.setBreadthCm(vs.getBreadthCm());
+                resolved.setHeightCm(vs.getHeightCm());
+            }
+
+            boolean missingDims = !isPositive(resolved.getLengthCm()) || !isPositive(resolved.getBreadthCm()) || !isPositive(resolved.getHeightCm());
+            boolean missingWeight = (resolved.getSwg() == null || resolved.getSwg().doubleValue() <= 0) && !isPositive(resolved.getProductWeightGrams());
+            if ((missingDims || missingWeight) && item.getProductId() != null) {
+                Product p = productCache.get(item.getProductId());
+                ProductVariant matched = findMatchingVariant(p, item);
+                if (matched != null) {
+                    if (missingWeight && matched.getSwg() != null && matched.getSwg() > 0) {
+                        resolved.setSwg(BigDecimal.valueOf(matched.getSwg()));
+                    }
+                    OrderItem.VariantSnapshot fallbackCopy = new OrderItem.VariantSnapshot();
+                    OrderItem.VariantSnapshot.applyPackageFromVariant(fallbackCopy, matched);
+                    if (missingWeight && !isPositive(resolved.getProductWeightGrams())) {
+                        resolved.setProductWeightGrams(fallbackCopy.getProductWeightGrams());
+                    }
+                    if (missingDims) {
+                        resolved.setLengthCm(fallbackCopy.getLengthCm());
+                        resolved.setBreadthCm(fallbackCopy.getBreadthCm());
+                        resolved.setHeightCm(fallbackCopy.getHeightCm());
+                    }
+                }
+            }
+
+            double unitGrams = 0.0;
+            if (resolved.getSwg() != null && resolved.getSwg().doubleValue() > 0) {
+                unitGrams = resolved.getSwg().doubleValue();
+            } else if (isPositive(resolved.getProductWeightGrams())) {
+                unitGrams = resolved.getProductWeightGrams();
+            }
+            double unitWeightKg = unitGrams > 0 ? (unitGrams / 1000.0) : 0.5;
+            totalWeightKg += unitWeightKg * qty;
+
+            double itemL = isPositive(resolved.getLengthCm()) ? resolved.getLengthCm() : 15.0;
+            double itemB = isPositive(resolved.getBreadthCm()) ? resolved.getBreadthCm() : 12.0;
+            double itemH = isPositive(resolved.getHeightCm()) ? resolved.getHeightCm() : 10.0;
+            if (itemB > itemL) {
+                double tmp = itemL;
+                itemL = itemB;
+                itemB = tmp;
+            }
+            maxLength = Math.max(maxLength, itemL);
+            maxBreadth = Math.max(maxBreadth, itemB);
+            totalHeight += itemH * qty;
+        }
+
+        pkg.setPackageWeightKg(Math.max(0.05, Math.round(totalWeightKg * 100.0) / 100.0));
+        pkg.setLengthCm(Math.max(0.5, Math.round(maxLength * 100.0) / 100.0));
+        pkg.setBreadthCm(Math.max(0.5, Math.round(maxBreadth * 100.0) / 100.0));
+        pkg.setHeightCm(Math.max(0.5, Math.round(totalHeight * 100.0) / 100.0));
         return pkg;
+    }
+
+    private static ProductVariant findMatchingVariant(Product product, OrderItem item) {
+        if (product == null || product.getVariants() == null || product.getVariants().isEmpty()) return null;
+        for (ProductVariant v : product.getVariants()) {
+            if (v == null) continue;
+            if (item.getVariantId() != null && item.getVariantId().equals(v.getId())) return v;
+            if (item.getVariantSku() != null && item.getVariantSku().equals(v.getSku())) return v;
+        }
+        return product.getVariants().stream().filter(Objects::nonNull).filter(ProductVariant::getIsDefault).findFirst()
+                .orElse(product.getVariants().getFirst());
     }
 
     @Override
     public ShiprocketOrderResult createOrderAndShipment(Order order) {
         List<OrderItem> items = order.getItems() != null ? order.getItems() : List.of();
-        return doCreateShiprocketShipment(order, null, items, buildDefaultPackage(order), true);
+        return doCreateShiprocketShipment(order, null, items, resolvePackage(order, items), true);
     }
 
     @Override
