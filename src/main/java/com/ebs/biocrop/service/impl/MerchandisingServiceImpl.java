@@ -207,26 +207,18 @@ public class MerchandisingServiceImpl implements MerchandisingService {
             }
         }
 
-        // 4. Brands (distinct active brandName / sellerName from products)
-        List<Product> activeProducts = mongoTemplate.find(
-                Query.query(Criteria.where("isDeleted").ne(true).and("status").regex("^ACTIVE$", "i")),
-                Product.class);
-        Map<String, String> brands = new LinkedHashMap<>();
-        for (Product p : activeProducts) {
-            String rawBrand = (p.getBrandName() != null && !p.getBrandName().isBlank())
-                    ? p.getBrandName().trim()
-                    : (p.getSellerName() != null ? p.getSellerName().trim() : "");
-            if (rawBrand.isEmpty()) continue;
-            String slug = normalizeSlug(rawBrand);
-            brands.putIfAbsent(slug, rawBrand);
-        }
-        List<Map.Entry<String, String>> sortedBrands = new ArrayList<>(brands.entrySet());
-        sortedBrands.sort(Comparator.comparing(Map.Entry::getValue, String.CASE_INSENSITIVE_ORDER));
+        // 4. Brands (canonical partner brands matching Shop by Brands)
+        Map<String, Map<String, Object>> partnerBrands = loadActivePartnerBrands();
+        List<Map<String, Object>> sortedBrands = new ArrayList<>(partnerBrands.values());
+        sortedBrands.sort(Comparator.comparing(
+                r -> String.valueOf(r.get("title")), String.CASE_INSENSITIVE_ORDER));
         int brandOrder = 1;
-        for (Map.Entry<String, String> b : sortedBrands) {
+        for (Map<String, Object> b : sortedBrands) {
+            String slug = String.valueOf(b.get("slug"));
+            String title = String.valueOf(b.get("title"));
             addDiscoveredSurface(result, seenKeys, persistedByKey,
-                    "brand:" + b.getKey(), MerchandisingSurface.TYPE_BRAND, b.getKey(), null,
-                    b.getValue(), "Brands", brandOrder++);
+                    "brand:" + slug, MerchandisingSurface.TYPE_BRAND, slug, null,
+                    title, "Brands", brandOrder++);
         }
 
         // 5. Any custom persisted surfaces not covered above
@@ -749,7 +741,7 @@ public class MerchandisingServiceImpl implements MerchandisingService {
             String brandSlug = key.substring("brand:".length());
             for (Product p : active) {
                 String b = (p.getBrandName() != null && !p.getBrandName().isBlank()) ? p.getBrandName() : p.getSellerName();
-                if (b != null && normalizeSlug(b).equals(brandSlug)) {
+                if (b != null && (canonicalBrandSlug(b).equals(brandSlug) || normalizeSlug(b).equals(brandSlug))) {
                     matched.add(p);
                 }
             }
