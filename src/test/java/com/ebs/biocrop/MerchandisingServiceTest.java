@@ -3,11 +3,14 @@ package com.ebs.biocrop;
 import com.ebs.biocrop.entity.MerchandisingSnapshot;
 import com.ebs.biocrop.entity.MerchandisingSurface;
 import com.ebs.biocrop.entity.Product;
+import com.ebs.biocrop.entity.User;
+import com.ebs.biocrop.entity.enums.UserRole;
 import com.ebs.biocrop.exception.AppException;
 import com.ebs.biocrop.repository.CategoryRepository;
 import com.ebs.biocrop.repository.MerchandisingSnapshotRepository;
 import com.ebs.biocrop.repository.MerchandisingSurfaceRepository;
 import com.ebs.biocrop.repository.ProductCollectionRepository;
+import com.ebs.biocrop.repository.UserRepository;
 import com.ebs.biocrop.service.RedisJsonCache;
 import com.ebs.biocrop.service.impl.MerchandisingServiceImpl;
 import com.ebs.biocrop.websocket.WebSocketService;
@@ -42,6 +45,7 @@ class MerchandisingServiceTest {
     @Mock private MerchandisingSnapshotRepository snapshotRepository;
     @Mock private CategoryRepository categoryRepository;
     @Mock private ProductCollectionRepository collectionRepository;
+    @Mock private UserRepository userRepository;
     @Mock private MongoTemplate mongoTemplate;
     @Mock private RedisJsonCache redisCache;
     @Mock private WebSocketService webSocketService;
@@ -58,6 +62,7 @@ class MerchandisingServiceTest {
                 surfaceRepository, snapshotRepository, categoryRepository, collectionRepository, mongoTemplate);
         ReflectionTestUtils.setField(service, "redisCache", redisCache);
         ReflectionTestUtils.setField(service, "webSocketService", webSocketService);
+        ReflectionTestUtils.setField(service, "userRepository", userRepository);
 
         lenient().when(surfaceRepository.findBySurfaceKey(any())).thenAnswer(inv -> Optional.ofNullable(store.get(inv.getArgument(0))));
         lenient().when(surfaceRepository.findAll()).thenAnswer(inv -> new ArrayList<>(store.values()));
@@ -186,5 +191,44 @@ class MerchandisingServiceTest {
         assertEquals(3L, afterRevert.getPublishedVersion());
         assertEquals("p1", afterRevert.getPublishedPlacements().get(0).getProductId());
         assertTrue(past.isBefore(Instant.now()));
+    }
+
+    @Test
+    @DisplayName("home:brands surface discovers active partner brands, preserves custom order, and publishes to manifest")
+    void testHomeBrandsMerchandising() {
+        User u1 = new User(); u1.setId("s1"); u1.setShopName("Essential bio crop science"); u1.setShopImage("https://cdn/ebs.png"); u1.setSellerCode("S001");
+        User u2 = new User(); u2.setId("s2"); u2.setShopName("Bayer CropScience Ltd"); u2.setShopImage("https://cdn/bayer.png"); u2.setSellerCode("S002");
+        User u3 = new User(); u3.setId("s3"); u3.setShopName("Syngenta India Ltd"); u3.setShopImage("https://cdn/syngenta.png"); u3.setSellerCode("S003");
+        when(userRepository.findActiveByRole(UserRole.ROLE_SELLER)).thenReturn(List.of(u1, u2, u3));
+
+        // Discovery includes home:brands under Homepage Sections
+        List<Map<String, Object>> discovered = service.listSurfaces();
+        assertTrue(discovered.stream().anyMatch(s ->
+                "home:brands".equals(s.get("surfaceKey")) && "Homepage Sections".equals(s.get("groupLabel"))));
+
+        // Initial seeded detail contains all 3 partner brands with logos
+        Map<String, Object> seeded = service.getSurfaceDetail("home:brands", "draft");
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> seededItems = (List<Map<String, Object>>) seeded.get("placements");
+        assertEquals(3, seededItems.size());
+
+        // Publish custom order: syngenta pinned #1, bayer #2, ebs #3
+        service.publish("home:brands", Map.of(
+                "placements", List.of(
+                        Map.of("productId", "bayer", "pinned", false, "visible", true),
+                        Map.of("productId", "syngenta", "pinned", true, "visible", true),
+                        Map.of("productId", "ebs-essential-bio-crop-science", "pinned", false, "visible", true)
+                )
+        ), "admin1", "Admin");
+
+        Map<String, Object> manifest = service.getPublicManifest();
+        @SuppressWarnings("unchecked")
+        Map<String, Object> surfaces = (Map<String, Object>) manifest.get("surfaces");
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> brandItems = (List<Map<String, Object>>) ((Map<String, Object>) surfaces.get("home:brands")).get("items");
+        assertEquals(3, brandItems.size());
+        assertEquals("syngenta", brandItems.get(0).get("productId"));
+        assertEquals("bayer", brandItems.get(1).get("productId"));
+        assertEquals("ebs-essential-bio-crop-science", brandItems.get(2).get("productId"));
     }
 }

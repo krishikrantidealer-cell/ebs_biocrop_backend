@@ -7,11 +7,14 @@ import com.ebs.biocrop.entity.Product;
 import com.ebs.biocrop.entity.ProductCollection;
 import com.ebs.biocrop.entity.ProductImage;
 import com.ebs.biocrop.entity.ProductVariant;
+import com.ebs.biocrop.entity.User;
+import com.ebs.biocrop.entity.enums.UserRole;
 import com.ebs.biocrop.exception.AppException;
 import com.ebs.biocrop.repository.CategoryRepository;
 import com.ebs.biocrop.repository.MerchandisingSnapshotRepository;
 import com.ebs.biocrop.repository.MerchandisingSurfaceRepository;
 import com.ebs.biocrop.repository.ProductCollectionRepository;
+import com.ebs.biocrop.repository.UserRepository;
 import com.ebs.biocrop.service.GcsImageStorageService;
 import com.ebs.biocrop.service.MerchandisingService;
 import com.ebs.biocrop.service.RedisJsonCache;
@@ -43,6 +46,7 @@ import java.util.stream.Collectors;
 public class MerchandisingServiceImpl implements MerchandisingService {
     private static final Logger log = LoggerFactory.getLogger(MerchandisingServiceImpl.class);
     public static final String CACHE_REGION = "public-merchandising";
+    public static final String SURFACE_HOME_BRANDS = "home:brands";
     private static final int MAX_SNAPSHOTS_PER_SURFACE = 20;
 
     private final MerchandisingSurfaceRepository surfaceRepository;
@@ -59,6 +63,9 @@ public class MerchandisingServiceImpl implements MerchandisingService {
 
     @Autowired(required = false)
     private GcsImageStorageService imageStorage;
+
+    @Autowired(required = false)
+    private UserRepository userRepository;
 
     public MerchandisingServiceImpl(
             MerchandisingSurfaceRepository surfaceRepository,
@@ -139,6 +146,9 @@ public class MerchandisingServiceImpl implements MerchandisingService {
         addDiscoveredSurface(result, seenKeys, persistedByKey,
                 "pdp:recommended", MerchandisingSurface.TYPE_HOME_SECTION, null, null,
                 "Product Detail → Recommended", "Global & Search", 3);
+        addDiscoveredSurface(result, seenKeys, persistedByKey,
+                SURFACE_HOME_BRANDS, MerchandisingSurface.TYPE_HOME_SECTION, "brands", null,
+                "Shop by Brands (Brand Order)", "Homepage Sections", 5);
 
         // 2. Collections & Sub-Collections (includes Best Sellers, New Arrivals, B1G1, Bulk, Crop, Disease, Pest)
         List<ProductCollection> collections = collectionRepository.findAll();
@@ -237,6 +247,10 @@ public class MerchandisingServiceImpl implements MerchandisingService {
         MerchandisingSurface persisted = surfaceRepository.findBySurfaceKey(key).orElse(null);
 
         boolean useDraft = !"published".equalsIgnoreCase(mode);
+        if (SURFACE_HOME_BRANDS.equals(key)) {
+            return buildBrandSurfaceDetail(key, persisted, useDraft);
+        }
+
         List<MerchandisingSurface.PlacementEntry> activeList;
         boolean isSeededFromCatalog = false;
 
@@ -890,6 +904,162 @@ public class MerchandisingServiceImpl implements MerchandisingService {
     private static String extractRefId(String key) {
         int idx = key.indexOf(':');
         return idx >= 0 && idx + 1 < key.length() ? key.substring(idx + 1) : null;
+    }
+
+    private Map<String, Object> buildBrandSurfaceDetail(String key, MerchandisingSurface persisted, boolean useDraft) {
+        Map<String, Map<String, Object>> brandCatalog = loadActivePartnerBrands();
+        List<MerchandisingSurface.PlacementEntry> activeList;
+        boolean isSeededFromCatalog = false;
+
+        if (persisted != null) {
+            List<MerchandisingSurface.PlacementEntry> saved =
+                    (useDraft && persisted.getHasUnpublishedDraft() && persisted.getDraftPlacements() != null)
+                            ? persisted.getDraftPlacements()
+                            : persisted.getPublishedPlacements();
+            activeList = new ArrayList<>(saved != null ? saved : List.of());
+            Set<String> existingSlugs = activeList.stream()
+                    .map(MerchandisingSurface.PlacementEntry::getProductId)
+                    .filter(Objects::nonNull)
+                    .collect(Collectors.toSet());
+            for (String slug : brandCatalog.keySet()) {
+                if (!existingSlugs.contains(slug)) {
+                    activeList.add(new MerchandisingSurface.PlacementEntry(
+                            slug, activeList.size() + 1, false, true, null, null));
+                }
+            }
+        } else {
+            isSeededFromCatalog = true;
+            activeList = new ArrayList<>();
+            int idx = 1;
+            for (String slug : brandCatalog.keySet()) {
+                activeList.add(new MerchandisingSurface.PlacementEntry(slug, idx++, false, true, null, null));
+            }
+        }
+
+        List<Map<String, Object>> hydratedItems = new ArrayList<>();
+        int pos = 1;
+        for (MerchandisingSurface.PlacementEntry entry : activeList) {
+            if (entry == null || entry.getProductId() == null) continue;
+            Map<String, Object> info = brandCatalog.get(entry.getProductId());
+            if (info == null) continue;
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("productId", entry.getProductId());
+            m.put("position", pos++);
+            m.put("pinned", Boolean.TRUE.equals(entry.getPinned()));
+            m.put("visible", entry.getVisible() == null || Boolean.TRUE.equals(entry.getVisible()));
+            m.put("startAt", entry.getStartAt() != null ? entry.getStartAt().toString() : null);
+            m.put("endAt", entry.getEndAt() != null ? entry.getEndAt().toString() : null);
+            m.put("title", info.get("title"));
+            m.put("sku", info.get("sku"));
+            m.put("brandName", info.get("title"));
+            m.put("sellerName", info.get("title"));
+            m.put("status", "ACTIVE");
+            m.put("isAvailable", true);
+            m.put("imageUrl", info.get("imageUrl"));
+            m.put("price", 0.0);
+            m.put("mrp", 0.0);
+            m.put("stock", info.get("productCount"));
+            m.put("inStock", true);
+            hydratedItems.add(m);
+        }
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("surfaceKey", key);
+        out.put("surfaceType", persisted != null ? persisted.getSurfaceType() : MerchandisingSurface.TYPE_HOME_SECTION);
+        out.put("title", persisted != null && persisted.getTitle() != null ? persisted.getTitle() : "Shop by Brands (Brand Order)");
+        out.put("sectionEnabled", persisted == null || Boolean.TRUE.equals(persisted.getSectionEnabled()));
+        out.put("sectionOrder", persisted == null ? 5 : persisted.getSectionOrder());
+        out.put("version", persisted == null ? 0L : (persisted.getVersion() == null ? 0L : persisted.getVersion()));
+        out.put("publishedVersion", persisted == null ? 0L : persisted.getPublishedVersion());
+        out.put("draftVersion", persisted == null ? 0L : persisted.getDraftVersion());
+        out.put("hasUnpublishedDraft", persisted != null && Boolean.TRUE.equals(persisted.getHasUnpublishedDraft()));
+        out.put("isSeededFromCatalog", isSeededFromCatalog);
+        out.put("publishedAt", persisted != null && persisted.getPublishedAt() != null ? persisted.getPublishedAt().toString() : null);
+        out.put("updatedAt", persisted != null && persisted.getUpdatedAt() != null ? persisted.getUpdatedAt().toString() : null);
+        out.put("placements", hydratedItems);
+        out.put("count", hydratedItems.size());
+        return out;
+    }
+
+    private Map<String, Map<String, Object>> loadActivePartnerBrands() {
+        List<Product> activeProducts = mongoTemplate.find(
+                Query.query(Criteria.where("isDeleted").ne(true).and("status").regex("^ACTIVE$", "i")),
+                Product.class);
+        Map<String, Integer> productCounts = new HashMap<>();
+        Map<String, String> fallbackNames = new LinkedHashMap<>();
+        for (Product p : activeProducts) {
+            String rawBrand = (p.getBrandName() != null && !p.getBrandName().isBlank())
+                    ? p.getBrandName().trim()
+                    : (p.getSellerName() != null ? p.getSellerName().trim() : "");
+            if (rawBrand.isEmpty()) continue;
+            String slug = canonicalBrandSlug(rawBrand);
+            productCounts.merge(slug, 1, Integer::sum);
+            fallbackNames.putIfAbsent(slug, rawBrand);
+        }
+
+        List<Map<String, Object>> records = new ArrayList<>();
+        Set<String> seenSlugs = new LinkedHashSet<>();
+
+        if (userRepository != null) {
+            List<User> sellers = userRepository.findActiveByRole(UserRole.ROLE_SELLER);
+            for (User u : sellers) {
+                if (u.getShopName() == null || u.getShopName().isBlank()) continue;
+                String logo = u.getShopImage() != null ? u.getShopImage().trim() : "";
+                if (logo.isEmpty()) continue;
+                String rawName = u.getShopName().trim();
+                String slug = canonicalBrandSlug(rawName);
+                if (!seenSlugs.add(slug)) continue;
+                Map<String, Object> rec = new LinkedHashMap<>();
+                rec.put("slug", slug);
+                rec.put("title", preferredBrandLabel(rawName, slug));
+                rec.put("sku", u.getSellerCode() != null && !u.getSellerCode().isBlank() ? u.getSellerCode().trim() : "Partner Brand");
+                rec.put("imageUrl", logo);
+                rec.put("productCount", productCounts.getOrDefault(slug, 0));
+                records.add(rec);
+            }
+        }
+
+        if (records.isEmpty()) {
+            for (Map.Entry<String, String> e : fallbackNames.entrySet()) {
+                Map<String, Object> rec = new LinkedHashMap<>();
+                rec.put("slug", e.getKey());
+                rec.put("title", preferredBrandLabel(e.getValue(), e.getKey()));
+                rec.put("sku", "Partner Brand");
+                rec.put("imageUrl", "");
+                rec.put("productCount", productCounts.getOrDefault(e.getKey(), 0));
+                records.add(rec);
+            }
+        }
+
+        records.sort(Comparator
+                .comparingInt((Map<String, Object> r) -> (Integer) r.get("productCount")).reversed()
+                .thenComparing(r -> String.valueOf(r.get("title")), String.CASE_INSENSITIVE_ORDER));
+
+        Map<String, Map<String, Object>> ordered = new LinkedHashMap<>();
+        for (Map<String, Object> r : records) {
+            ordered.put(String.valueOf(r.get("slug")), r);
+        }
+        return ordered;
+    }
+
+    private static String canonicalBrandSlug(String raw) {
+        String compact = raw == null ? "" : raw.toLowerCase(Locale.ROOT).replaceAll("\\s+", " ").trim();
+        if (compact.contains("ebs") || compact.contains("essential bio")) {
+            return "ebs-essential-bio-crop-science";
+        }
+        if (compact.equals("bayer") || compact.equals("bayer cropscience ltd") || compact.equals("bayer crop science ltd")) {
+            return "bayer";
+        }
+        if (compact.equals("syngenta") || compact.equals("syngenta india ltd")) {
+            return "syngenta";
+        }
+        return normalizeSlug(compact);
+    }
+
+    private static String preferredBrandLabel(String raw, String slug) {
+        if ("ebs-essential-bio-crop-science".equals(slug)) return "EBS Crop Care";
+        if ("syngenta".equals(slug)) return "Syngenta";
+        return raw.replaceAll("\\s+", " ").trim();
     }
 
     private static String normalizeSlug(String raw) {
