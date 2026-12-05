@@ -180,8 +180,10 @@ public class MerchandisingServiceImpl implements MerchandisingService {
             }
         }
 
-        // 3. Categories & Subcategories
-        List<Category> categories = categoryRepository.findAll();
+        // 3. Categories & Subcategories (active only, matching CategoryServiceImpl)
+        List<Category> categories = new ArrayList<>(categoryRepository.findAll().stream()
+                .filter(c -> c != null && !Boolean.FALSE.equals(c.getIsActive()))
+                .toList());
         Map<String, Category> catById = new HashMap<>();
         for (Category c : categories) {
             if (c.getId() != null) catById.put(c.getId(), c);
