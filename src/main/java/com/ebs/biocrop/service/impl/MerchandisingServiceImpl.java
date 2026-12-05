@@ -139,16 +139,16 @@ public class MerchandisingServiceImpl implements MerchandisingService {
         // 1. Built-in Homepage & Global slots
         addDiscoveredSurface(result, seenKeys, persistedByKey,
                 "global:default", MerchandisingSurface.TYPE_GLOBAL_DEFAULT, null, null,
-                "All Products (Global Default)", "Global & Search", 1);
+                "All Products (Global Default)", "Global & Search", 1, "");
         addDiscoveredSurface(result, seenKeys, persistedByKey,
                 "search:boost", MerchandisingSurface.TYPE_SEARCH_BOOST, null, null,
-                "Search Results (Boosted / Pinned)", "Global & Search", 2);
+                "Search Results (Boosted / Pinned)", "Global & Search", 2, "");
         addDiscoveredSurface(result, seenKeys, persistedByKey,
                 "pdp:recommended", MerchandisingSurface.TYPE_HOME_SECTION, null, null,
-                "Product Detail → Recommended", "Global & Search", 3);
+                "Product Detail → Recommended", "Global & Search", 3, "");
         addDiscoveredSurface(result, seenKeys, persistedByKey,
                 SURFACE_HOME_BRANDS, MerchandisingSurface.TYPE_HOME_SECTION, "brands", null,
-                "Shop by Brands (Brand Order)", "Homepage Sections", 5);
+                "Shop by Brands (Brand Order)", "Homepage Sections", 5, "");
 
         // 2. Collections & Sub-Collections (includes Best Sellers, New Arrivals, B1G1, Bulk, Crop, Disease, Pest)
         List<ProductCollection> collections = collectionRepository.findAll();
@@ -165,7 +165,7 @@ public class MerchandisingServiceImpl implements MerchandisingService {
             String group = isHomeCol ? "Homepage Sections" : "Collections";
             addDiscoveredSurface(result, seenKeys, persistedByKey,
                     "collection:" + col.getId(), MerchandisingSurface.TYPE_COLLECTION, col.getId(), null,
-                    col.getName(), group, colOrder++);
+                    col.getName(), group, colOrder++, col.getImage());
 
             if (col.getSubCollections() != null) {
                 int subOrder = 1;
@@ -175,7 +175,7 @@ public class MerchandisingServiceImpl implements MerchandisingService {
                     addDiscoveredSurface(result, seenKeys, persistedByKey,
                             "subcollection:" + col.getId() + ":" + subId,
                             MerchandisingSurface.TYPE_SUBCOLLECTION, subId, col.getId(),
-                            col.getName() + " → " + sub.getName(), "Sub-Collections", subOrder++);
+                            col.getName() + " → " + sub.getName(), "Sub-Collections", subOrder++, sub.getImage());
                 }
             }
         }
@@ -197,13 +197,13 @@ public class MerchandisingServiceImpl implements MerchandisingService {
             if (level == 0) {
                 addDiscoveredSurface(result, seenKeys, persistedByKey,
                         "category:" + cat.getId(), MerchandisingSurface.TYPE_CATEGORY, cat.getId(), null,
-                        cat.getName(), "Categories", catOrder++);
+                        cat.getName(), "Categories", catOrder++, cat.getIconUrl());
             } else {
                 Category parent = cat.getParentId() != null ? catById.get(cat.getParentId()) : null;
                 String title = parent != null ? (parent.getName() + " → " + cat.getName()) : cat.getName();
                 addDiscoveredSurface(result, seenKeys, persistedByKey,
                         "subcategory:" + cat.getId(), MerchandisingSurface.TYPE_SUBCATEGORY, cat.getId(), cat.getParentId(),
-                        title, "Sub-Categories", catOrder++);
+                        title, "Sub-Categories", catOrder++, cat.getIconUrl());
             }
         }
 
@@ -216,9 +216,10 @@ public class MerchandisingServiceImpl implements MerchandisingService {
         for (Map<String, Object> b : sortedBrands) {
             String slug = String.valueOf(b.get("slug"));
             String title = String.valueOf(b.get("title"));
+            String img = b.get("imageUrl") != null ? String.valueOf(b.get("imageUrl")) : "";
             addDiscoveredSurface(result, seenKeys, persistedByKey,
                     "brand:" + slug, MerchandisingSurface.TYPE_BRAND, slug, null,
-                    title, "Brands", brandOrder++);
+                    title, "Brands", brandOrder++, img);
         }
 
         // 5. Any custom persisted surfaces not covered above
@@ -226,7 +227,7 @@ public class MerchandisingServiceImpl implements MerchandisingService {
             if (!seenKeys.contains(s.getSurfaceKey())) {
                 addDiscoveredSurface(result, seenKeys, persistedByKey,
                         s.getSurfaceKey(), s.getSurfaceType(), s.getRefId(), s.getParentRefId(),
-                        s.getTitle() != null ? s.getTitle() : s.getSurfaceKey(), "Custom Sections", s.getSectionOrder());
+                        s.getTitle() != null ? s.getTitle() : s.getSurfaceKey(), "Custom Sections", s.getSectionOrder(), "");
             }
         }
 
@@ -586,7 +587,8 @@ public class MerchandisingServiceImpl implements MerchandisingService {
             String parentRefId,
             String title,
             String groupLabel,
-            int defaultOrder) {
+            int defaultOrder,
+            String imageUrl) {
         if (!seenKeys.add(key)) return;
         MerchandisingSurface p = persistedByKey.get(key);
         Map<String, Object> item = new LinkedHashMap<>();
@@ -596,6 +598,7 @@ public class MerchandisingServiceImpl implements MerchandisingService {
         item.put("parentRefId", parentRefId);
         item.put("title", p != null && p.getTitle() != null ? p.getTitle() : title);
         item.put("groupLabel", groupLabel);
+        item.put("imageUrl", imageUrl != null ? imageUrl.trim() : "");
         item.put("sectionEnabled", p == null || Boolean.TRUE.equals(p.getSectionEnabled()));
         item.put("sectionOrder", p != null ? p.getSectionOrder() : defaultOrder);
         item.put("publishedVersion", p == null ? 0L : p.getPublishedVersion());
