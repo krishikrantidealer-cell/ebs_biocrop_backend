@@ -109,7 +109,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 || uri.startsWith("/api/v1/auth/otp/")
                 || uri.startsWith("/api/v1/auth/token/")
                 || uri.equals("/api/v1/auth/logout")
-                || ("POST".equalsIgnoreCase(method) && uri.equals("/api/v1/partner-leads"))) {
+                || ("POST".equalsIgnoreCase(method) && (uri.equals("/api/v1/partner-leads") || uri.equals("/api/v1/bulk-enquiries")))) {
             return true;
         }
         if ("GET".equalsIgnoreCase(method)) {

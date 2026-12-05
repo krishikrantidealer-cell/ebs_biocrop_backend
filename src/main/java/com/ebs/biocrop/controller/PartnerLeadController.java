@@ -49,6 +49,8 @@ public class PartnerLeadController {
         String phone = str(body.get("phone"));
         String email = str(body.get("email"));
         String city = str(body.get("city"));
+        String state = str(body.get("state"));
+        String pincode = str(body.get("pincode"));
         String country = str(body.get("country"));
         String companyName = str(body.get("companyName"));
         String webAddress = str(body.get("webAddress"));
@@ -57,7 +59,9 @@ public class PartnerLeadController {
         if (name.isEmpty()) throw new AppException("Name is required", HttpStatus.BAD_REQUEST);
         if (phone.isEmpty()) throw new AppException("Phone number is required", HttpStatus.BAD_REQUEST);
         if (email.isEmpty()) throw new AppException("Email is required", HttpStatus.BAD_REQUEST);
+        if (state.isEmpty()) throw new AppException("State is required", HttpStatus.BAD_REQUEST);
         if (city.isEmpty()) throw new AppException("City is required", HttpStatus.BAD_REQUEST);
+        if (pincode.isEmpty()) throw new AppException("Pin code is required", HttpStatus.BAD_REQUEST);
         if (companyName.isEmpty()) throw new AppException("Company name is required", HttpStatus.BAD_REQUEST);
         if (activities.isEmpty()) throw new AppException("Company activities are required", HttpStatus.BAD_REQUEST);
 
@@ -66,6 +70,8 @@ public class PartnerLeadController {
         lead.setPhone(phone);
         lead.setEmail(email);
         lead.setCity(city);
+        lead.setState(state);
+        lead.setPincode(pincode);
         lead.setCountry(country.isEmpty() ? "India" : country);
         lead.setCompanyName(companyName);
         lead.setWebAddress(webAddress);

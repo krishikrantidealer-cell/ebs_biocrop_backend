@@ -82,7 +82,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.DELETE, "/api/v1/variant-labels/**").hasAnyRole("SELLER", "ADMIN")
                         .requestMatchers("/api/v1/seller/**").hasRole("SELLER")
                         .requestMatchers(HttpMethod.GET, "/api/v1/checkout/serviceability").permitAll()
-                        .requestMatchers(HttpMethod.POST, "/api/v1/checkout/webhook", "/api/v1/partner-leads").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/checkout/webhook", "/api/v1/partner-leads", "/api/v1/bulk-enquiries").permitAll()
                         .requestMatchers("/api/v1/cart/**").hasRole("CUSTOMER")
                         .requestMatchers("/api/v1/wishlist/**").hasRole("CUSTOMER")
                         .requestMatchers("/api/v1/checkout/**").hasRole("CUSTOMER")
