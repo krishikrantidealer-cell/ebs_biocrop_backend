@@ -63,7 +63,6 @@ public class PartnerLeadController {
         if (city.isEmpty()) throw new AppException("City is required", HttpStatus.BAD_REQUEST);
         if (pincode.isEmpty()) throw new AppException("Pin code is required", HttpStatus.BAD_REQUEST);
         if (companyName.isEmpty()) throw new AppException("Company name is required", HttpStatus.BAD_REQUEST);
-        if (activities.isEmpty()) throw new AppException("Company activities are required", HttpStatus.BAD_REQUEST);
 
         PartnerLead lead = new PartnerLead();
         lead.setName(name);
