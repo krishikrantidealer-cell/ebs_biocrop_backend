@@ -26,6 +26,9 @@ import java.util.Map;
 @Tag(name = "Partner Leads", description = "Public Be a Partner inquiry submission")
 public class PartnerLeadController {
 
+    @Autowired(required = false)
+    private com.ebs.biocrop.service.AttributionPersistenceService attributionPersistenceService;
+
     private final PartnerLeadRepository repository;
     private final RateLimitGuard rateLimitGuard;
 
@@ -81,10 +84,25 @@ public class PartnerLeadController {
         lead.setUpdatedAt(now);
 
         PartnerLead saved = repository.save(lead);
+        if (attributionPersistenceService != null) {
+            try {
+                @SuppressWarnings("unchecked")
+                Map<String, Object> attr = body.get("attribution") instanceof Map
+                        ? (Map<String, Object>) body.get("attribution")
+                        : null;
+                var summary = attributionPersistenceService.bindLeadAttribution(
+                        "PARTNER_LEAD", saved.getId(), null, attr, httpRequest);
+                if (summary != null) {
+                    saved.setAttributionSummary(summary);
+                    saved = repository.save(saved);
+                }
+            } catch (Exception ignored) {}
+        }
         if (webSocketService != null) {
             try {
                 webSocketService.sendToRole("ROLE_ADMIN", "partner_lead:created", saved);
                 webSocketService.sendToRole("ROLE_SALES_AGENT", "partner_lead:created", saved);
+                webSocketService.sendToRole("ROLE_MARKETING", "partner_lead:created", saved);
             } catch (Exception ignored) {}
         }
         return ResponseEntity.status(HttpStatus.CREATED)

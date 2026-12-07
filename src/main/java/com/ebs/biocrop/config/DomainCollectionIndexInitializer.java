@@ -156,6 +156,53 @@ public class DomainCollectionIndexInitializer implements ApplicationRunner {
                 new Index().on("sellerFulfillments.status", Sort.Direction.ASC)
                         .on("sellerFulfillments.dispatchSlaDeadlineAt", Sort.Direction.ASC)
                         .named("order_fulfillment_dispatch_sla_idx"));
+
+        ensureAttributionIndexes();
+    }
+
+    private void ensureAttributionIndexes() {
+        String[] collections = {
+                "order_attributions",
+                "lead_attributions",
+                "checkout_pending_attributions",
+                "marketing_sessions",
+                "conversion_delivery_logs",
+                "channel_classification_rules",
+                "marketing_audit_logs"
+        };
+        for (String col : collections) {
+            if (!mongoTemplate.collectionExists(col)) {
+                mongoTemplate.createCollection(col);
+            }
+        }
+        ensure("order_attributions", "uniq_order_attr_order_id", Map.of("orderId", 1),
+                new Index().on("orderId", Sort.Direction.ASC).unique().named("uniq_order_attr_order_id"));
+        ensure("order_attributions", "idx_order_attr_channel_date", Map.of("channel", 1, "orderAt", -1),
+                new Index().on("channel", Sort.Direction.ASC).on("orderAt", Sort.Direction.DESC).named("idx_order_attr_channel_date"));
+        ensure("order_attributions", "idx_order_attr_lt_campaign_date", Map.of("lastTouch.utmCampaign", 1, "orderAt", -1),
+                new Index().on("lastTouch.utmCampaign", Sort.Direction.ASC).on("orderAt", Sort.Direction.DESC).named("idx_order_attr_lt_campaign_date"));
+        ensure("order_attributions", "idx_order_attr_retention", Map.of("piiRedactedAt", 1, "createdAt", 1),
+                new Index().on("piiRedactedAt", Sort.Direction.ASC).on("createdAt", Sort.Direction.ASC).named("idx_order_attr_retention"));
+
+        ensure("lead_attributions", "idx_lead_attr_type_id", Map.of("leadType", 1, "leadId", 1),
+                new Index().on("leadType", Sort.Direction.ASC).on("leadId", Sort.Direction.ASC).named("idx_lead_attr_type_id"));
+        ensure("lead_attributions", "idx_lead_attr_channel_date", Map.of("channel", 1, "convertedAt", -1),
+                new Index().on("channel", Sort.Direction.ASC).on("convertedAt", Sort.Direction.DESC).named("idx_lead_attr_channel_date"));
+
+        ensure("checkout_pending_attributions", "uniq_pending_attr_lookup", Map.of("lookupKey", 1),
+                new Index().on("lookupKey", Sort.Direction.ASC).unique().named("uniq_pending_attr_lookup"));
+        ensure("checkout_pending_attributions", "ttl_pending_attr_expires", Map.of("expiresAt", 1),
+                new Index().on("expiresAt", Sort.Direction.ASC).expire(0).named("ttl_pending_attr_expires"));
+
+        ensure("marketing_sessions", "uniq_mkt_session_id", Map.of("sessionId", 1),
+                new Index().on("sessionId", Sort.Direction.ASC).unique().named("uniq_mkt_session_id"));
+        ensure("marketing_sessions", "idx_mkt_session_channel_date", Map.of("channel", 1, "visitedAt", -1),
+                new Index().on("channel", Sort.Direction.ASC).on("visitedAt", Sort.Direction.DESC).named("idx_mkt_session_channel_date"));
+        ensure("marketing_sessions", "ttl_mkt_session_expires", Map.of("expiresAt", 1),
+                new Index().on("expiresAt", Sort.Direction.ASC).expire(0).named("ttl_mkt_session_expires"));
+
+        ensure("conversion_delivery_logs", "uniq_conv_target_event", Map.of("target", 1, "eventId", 1),
+                new Index().on("target", Sort.Direction.ASC).on("eventId", Sort.Direction.ASC).unique().named("uniq_conv_target_event"));
     }
 
     private void ensure(String collection, String requestedName, Map<String, Integer> requestedKeys, Index index) {

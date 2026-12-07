@@ -29,14 +29,14 @@ public class AdminPartnerLeadController {
     }
 
     @GetMapping
-    @PreAuthorize("hasRole('ADMIN') or @permissionGuard.has(authentication, 'USERS_SELLERS_VIEW')")
+    @PreAuthorize("hasRole('ADMIN') or @permissionGuard.hasAny(authentication, 'USERS_SELLERS_VIEW', 'LEADS_VIEW', 'LEADS_MANAGE')")
     @Operation(summary = "List all partner leads newest first")
     public ResponseEntity<ApiResponse<List<PartnerLead>>> list() {
         return ResponseEntity.ok(ApiResponse.ok("Partner leads retrieved", repository.findAllByOrderByCreatedAtDesc()));
     }
 
     @PatchMapping("/{id}")
-    @PreAuthorize("hasRole('ADMIN') or @permissionGuard.has(authentication, 'USERS_SELLERS_VIEW')")
+    @PreAuthorize("hasRole('ADMIN') or @permissionGuard.hasAny(authentication, 'USERS_SELLERS_VIEW', 'LEADS_VIEW', 'LEADS_MANAGE')")
     @Operation(summary = "Update partner lead status or notes")
     public ResponseEntity<ApiResponse<PartnerLead>> update(
             @PathVariable String id,

@@ -73,6 +73,8 @@ public class User {
     private Integer tokenVersion = 0;
     private Set<String> permissions = new LinkedHashSet<>();
 
+    private TouchPoint firstTouchAttribution;
+
     @Version
     private Integer version;
 
@@ -97,7 +99,7 @@ public class User {
             this.commissionPercentage = 0.0;
             this.isVerified = null;
             this.whatsappSequence = null;
-        } else if (this.role == UserRole.ROLE_SALES_AGENT) {
+        } else if (this.role == UserRole.ROLE_SALES_AGENT || this.role == UserRole.ROLE_MARKETING) {
             if (status == null || status.isBlank()) status = "ACTIVE";
             if (isBlocked == null) isBlocked = false;
             if (isDeleted == null) isDeleted = false;
@@ -220,7 +222,7 @@ public class User {
             if (isBlocked == null) isBlocked = false;
             if (isDeleted == null) isDeleted = false;
             whatsappSequence = null;
-        } else if (this.role == UserRole.ROLE_SALES_AGENT) {
+        } else if (this.role == UserRole.ROLE_SALES_AGENT || this.role == UserRole.ROLE_MARKETING) {
             if (status == null || status.isBlank()) status = "ACTIVE";
             if (isBlocked == null) isBlocked = false;
             if (isDeleted == null) isDeleted = false;
@@ -342,5 +344,10 @@ public class User {
     public Set<String> getPermissions() { return permissions == null ? Set.of() : permissions; }
     public void setPermissions(Set<String> permissions) {
         this.permissions = permissions == null ? new LinkedHashSet<>() : new LinkedHashSet<>(permissions);
+    }
+
+    public TouchPoint getFirstTouchAttribution() { return firstTouchAttribution; }
+    public void setFirstTouchAttribution(TouchPoint firstTouchAttribution) {
+        this.firstTouchAttribution = firstTouchAttribution;
     }
 }

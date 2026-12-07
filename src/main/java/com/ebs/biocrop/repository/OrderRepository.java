@@ -21,4 +21,6 @@ public interface OrderRepository extends MongoRepository<Order, String> {
 
     @Query(value = "{ 'customerId': ?0, 'items.productId': ?1, 'overallStatus': { '$ne': ?2 } }", exists = true)
     boolean existsByCustomerIdAndProductIdPurchased(String customerId, String productId, String excludedStatus);
+
+    long countByCustomerId(String customerId);
 }

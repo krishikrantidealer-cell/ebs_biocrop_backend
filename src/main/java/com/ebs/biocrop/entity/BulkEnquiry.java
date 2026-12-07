@@ -21,6 +21,7 @@ public class BulkEnquiry {
     @Indexed
     private String status = "NEW";
     private String notes;
+    private AttributionSummary attributionSummary;
 
     @Indexed
     private Instant createdAt = Instant.now();
@@ -55,4 +56,7 @@ public class BulkEnquiry {
 
     public Instant getUpdatedAt() { return updatedAt; }
     public void setUpdatedAt(Instant updatedAt) { this.updatedAt = updatedAt; }
+
+    public AttributionSummary getAttributionSummary() { return attributionSummary; }
+    public void setAttributionSummary(AttributionSummary attributionSummary) { this.attributionSummary = attributionSummary; }
 }

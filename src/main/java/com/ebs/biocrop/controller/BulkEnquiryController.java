@@ -26,6 +26,9 @@ import java.util.Map;
 @Tag(name = "Bulk Enquiries", description = "Public Bulk Enquiry submission")
 public class BulkEnquiryController {
 
+    @Autowired(required = false)
+    private com.ebs.biocrop.service.AttributionPersistenceService attributionPersistenceService;
+
     private final BulkEnquiryRepository repository;
     private final RateLimitGuard rateLimitGuard;
 
@@ -69,10 +72,25 @@ public class BulkEnquiryController {
         enquiry.setUpdatedAt(now);
 
         BulkEnquiry saved = repository.save(enquiry);
+        if (attributionPersistenceService != null) {
+            try {
+                @SuppressWarnings("unchecked")
+                Map<String, Object> attr = body.get("attribution") instanceof Map
+                        ? (Map<String, Object>) body.get("attribution")
+                        : null;
+                var summary = attributionPersistenceService.bindLeadAttribution(
+                        "BULK_ENQUIRY", saved.getId(), null, attr, httpRequest);
+                if (summary != null) {
+                    saved.setAttributionSummary(summary);
+                    saved = repository.save(saved);
+                }
+            } catch (Exception ignored) {}
+        }
         if (webSocketService != null) {
             try {
                 webSocketService.sendToRole("ROLE_ADMIN", "bulk_enquiry:created", saved);
                 webSocketService.sendToRole("ROLE_SALES_AGENT", "bulk_enquiry:created", saved);
+                webSocketService.sendToRole("ROLE_MARKETING", "bulk_enquiry:created", saved);
             } catch (Exception ignored) {}
         }
         return ResponseEntity.status(HttpStatus.CREATED)

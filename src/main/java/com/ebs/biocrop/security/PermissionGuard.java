@@ -10,8 +10,8 @@ import org.springframework.stereotype.Component;
 import java.util.Set;
 
 /**
- * Evaluates granular RBAC permissions for ROLE_SALES_AGENT against live MongoDB user state,
- * while granting ROLE_ADMIN unrestricted administrative access.
+ * Evaluates granular RBAC permissions for ROLE_SALES_AGENT and ROLE_MARKETING
+ * against live MongoDB user state, while granting ROLE_ADMIN unrestricted administrative access.
  */
 @Component("permissionGuard")
 public class PermissionGuard {
@@ -25,7 +25,12 @@ public class PermissionGuard {
             "USERS_CUSTOMERS_MANAGE",
             "ORDERS_VIEW",
             "ORDERS_CREATE",
-            "ORDERS_MANAGE"
+            "ORDERS_MANAGE",
+            "LEADS_VIEW",
+            "LEADS_MANAGE",
+            "MARKETING_VIEW",
+            "MARKETING_EXPORT",
+            "MARKETING_RULES_MANAGE"
     );
 
     private final UserRepository userRepository;
@@ -43,9 +48,10 @@ public class PermissionGuard {
         if (isAdmin) {
             return true;
         }
-        boolean isSalesAgent = authentication.getAuthorities().stream()
-                .anyMatch(a -> "ROLE_SALES_AGENT".equals(a.getAuthority()));
-        if (!isSalesAgent) {
+        boolean isStaff = authentication.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_SALES_AGENT".equals(a.getAuthority())
+                        || "ROLE_MARKETING".equals(a.getAuthority()));
+        if (!isStaff) {
             return false;
         }
         Object principal = authentication.getPrincipal();
@@ -53,7 +59,8 @@ public class PermissionGuard {
             return false;
         }
         User user = userRepository.findById(details.getId()).orElse(null);
-        if (user == null || user.getRole() != UserRole.ROLE_SALES_AGENT
+        if (user == null
+                || (user.getRole() != UserRole.ROLE_SALES_AGENT && user.getRole() != UserRole.ROLE_MARKETING)
                 || Boolean.TRUE.equals(user.getIsDeleted())
                 || Boolean.TRUE.equals(user.getIsBlocked())
                 || !"ACTIVE".equalsIgnoreCase(user.getStatus())) {

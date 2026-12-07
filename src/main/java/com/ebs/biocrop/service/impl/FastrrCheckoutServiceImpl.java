@@ -75,6 +75,9 @@ public class FastrrCheckoutServiceImpl implements FastrrCheckoutService {
     @Autowired(required = false)
     private com.ebs.biocrop.service.ShiprocketOrderService shiprocketOrderService;
 
+    @Autowired(required = false)
+    private com.ebs.biocrop.service.AttributionPersistenceService attributionPersistenceService;
+
     @Value("${app.fastrr.enabled:true}")
     private boolean enabled;
 
@@ -686,6 +689,12 @@ public class FastrrCheckoutServiceImpl implements FastrrCheckoutService {
             if (insertedNewOrder) {
                 for (ResolvedCartEntry entry : sellerLines) {
                     decrementStock(entry.product(), entry.variant(), entry.quantity());
+                }
+                if (attributionPersistenceService != null) {
+                    try {
+                        attributionPersistenceService.bindOrderAttribution(
+                                saved, null, "fastrr:" + fastrrOrderId, null);
+                    } catch (Exception ignored) {}
                 }
             }
             savedOrders.add(saved);

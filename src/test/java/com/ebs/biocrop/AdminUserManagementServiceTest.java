@@ -92,7 +92,7 @@ class AdminUserManagementServiceTest {
             User user = invocation.getArgument(0);
             user.setId("seller-id");
             return user;
-        });
+        });        
 
         var response = service.createManagedUser("SELLER", request);
 

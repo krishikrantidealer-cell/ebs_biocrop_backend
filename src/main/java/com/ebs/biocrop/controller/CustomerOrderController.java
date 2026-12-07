@@ -46,6 +46,9 @@ public class CustomerOrderController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ebs.biocrop.service.ShiprocketOrderService shiprocketOrderService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ebs.biocrop.service.AttributionPersistenceService attributionPersistenceService;
+
     public CustomerOrderController(OrderQueryService orderQueries, OrderPlacementService orderPlacement,
                                    OrderLifecycleService orderLifecycle, RateLimitGuard rateLimitGuard) {
         this.orderQueries = orderQueries;
@@ -60,15 +63,23 @@ public class CustomerOrderController {
     public ResponseEntity<ApiResponse<OrderResponse>> createOrders(
             @AuthenticationPrincipal CustomUserDetails customer,
             @RequestHeader("Idempotency-Key") String idempotencyKey,
-            @Valid @RequestBody PlaceOrderRequest request) {
+            @Valid @RequestBody PlaceOrderRequest request,
+            jakarta.servlet.http.HttpServletRequest httpRequest) {
         rateLimitGuard.enforce("order-create-customer", customer.getId(), 5, Duration.ofMinutes(1));
         if (request.getPaymentMethod() != com.ebs.biocrop.entity.enums.PaymentMethod.COD) {
             throw new com.ebs.biocrop.exception.AppException(
                     "Online checkout must be completed through /api/v1/checkout before an order is created",
                     HttpStatus.CONFLICT);
         }
+        Order created = orderPlacement.createOrders(customer.getId(), request, idempotencyKey);
+        if (attributionPersistenceService != null) {
+            try {
+                attributionPersistenceService.bindOrderAttribution(
+                        created, request.getAttribution(), null, httpRequest);
+            } catch (Exception ignored) {}
+        }
         return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.ok("COD order created; payment is due on delivery",
-                OrderResponse.forCustomer(orderPlacement.createOrders(customer.getId(), request, idempotencyKey))));
+                OrderResponse.forCustomer(created)));
     }
 
     // List the authenticated customer's orders

@@ -1,0 +1,549 @@
+package com.ebs.biocrop.service;
+
+import com.ebs.biocrop.entity.*;
+import com.ebs.biocrop.entity.enums.OrderStatus;
+import com.ebs.biocrop.repository.*;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.stereotype.Service;
+
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
+import java.util.*;
+
+@Service
+public class MarketingAnalyticsService {
+
+    private static final Set<String> RTO_STATUSES = Set.of(
+            "RTO_INITIATED", "RTO_IN_TRANSIT",
+            "RTO_DELIVERED", "RETURNED"
+    );
+
+    private final MongoTemplate mongoTemplate;
+    private final OrderAttributionRepository orderAttributionRepository;
+    private final LeadAttributionRepository leadAttributionRepository;
+
+    public MarketingAnalyticsService(
+            MongoTemplate mongoTemplate,
+            OrderAttributionRepository orderAttributionRepository,
+            LeadAttributionRepository leadAttributionRepository) {
+        this.mongoTemplate = mongoTemplate;
+        this.orderAttributionRepository = orderAttributionRepository;
+        this.leadAttributionRepository = leadAttributionRepository;
+    }
+
+    public Map<String, Object> getOverview(LocalDate fromDate, LocalDate toDate) {
+        PeriodMetrics current = computePeriod(fromDate, toDate);
+        long spanDays = Math.max(1, ChronoUnit.DAYS.between(fromDate, toDate) + 1);
+        LocalDate prevTo = fromDate.minusDays(1);
+        LocalDate prevFrom = prevTo.minusDays(spanDays - 1);
+        PeriodMetrics previous = computePeriod(prevFrom, prevTo);
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("from", fromDate.toString());
+        result.put("to", toDate.toString());
+        result.put("previousFrom", prevFrom.toString());
+        result.put("previousTo", prevTo.toString());
+        result.put("current", current.toMap());
+        result.put("previous", previous.toMap());
+        return result;
+    }
+
+    public List<Map<String, Object>> getChannelPerformance(LocalDate fromDate, LocalDate toDate) {
+        Instant fromInst = fromDate.atStartOfDay(AttributionEnrichmentService.IST_ZONE).toInstant();
+        Instant toInst = toDate.plusDays(1).atStartOfDay(AttributionEnrichmentService.IST_ZONE).toInstant();
+        LocalDateTime fromLdt = fromDate.atStartOfDay();
+        LocalDateTime toLdt = toDate.plusDays(1).atStartOfDay();
+
+        List<Order> orders = findOrdersInRange(fromLdt, toLdt);
+        List<MarketingSession> sessions = findSessionsInRange(fromInst, toInst);
+        List<LeadAttribution> leads = findLeadsInRange(fromInst, toInst);
+
+        Map<String, ChannelAcc> map = new LinkedHashMap<>();
+        for (MarketingSession s : sessions) {
+            String ch = nonEmpty(s.getChannel(), "Direct");
+            map.computeIfAbsent(ch, ChannelAcc::new).visitors++;
+        }
+        for (LeadAttribution l : leads) {
+            if ("PARTNER_LEAD".equals(l.getLeadType()) || "BULK_ENQUIRY".equals(l.getLeadType())) {
+                String ch = nonEmpty(l.getChannel(), "Direct");
+                map.computeIfAbsent(ch, ChannelAcc::new).leads++;
+            }
+        }
+        for (Order o : orders) {
+            String ch = (o.getAttributionSummary() != null && o.getAttributionSummary().getChannel() != null)
+                    ? o.getAttributionSummary().getChannel()
+                    : "Unattributed";
+            ChannelAcc acc = map.computeIfAbsent(ch, ChannelAcc::new);
+            acc.orders++;
+            if (o.getCustomerId() != null) acc.customerIds.add(o.getCustomerId());
+            if (o.getAttributionSummary() != null && o.getAttributionSummary().getDaysToConvert() != null) {
+                acc.totalDaysToConvert += o.getAttributionSummary().getDaysToConvert();
+                acc.daysSamples++;
+            }
+            double total = orderTotal(o);
+            acc.createdOrderValue += total;
+            boolean paid = isPaid(o);
+            boolean delivered = "DELIVERED".equalsIgnoreCase(o.getOverallStatus());
+            if (paid) {
+                acc.paidOrders++;
+                acc.paidOrderValue += amountPaid(o);
+            }
+            if (delivered) {
+                acc.deliveredOrders++;
+                if (paid) acc.deliveredRevenue += total;
+            }
+            String upperStatus = o.getOverallStatus() == null ? "" : o.getOverallStatus().toUpperCase(Locale.ROOT);
+            if ("CANCELLED".equals(upperStatus)) {
+                acc.cancelledOrders++;
+                acc.cancelledValue += total;
+            } else if (RTO_STATUSES.contains(upperStatus)) {
+                acc.rtoOrders++;
+                acc.rtoValue += total;
+            }
+        }
+
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (ChannelAcc acc : map.values()) {
+            out.add(acc.toMap());
+        }
+        out.sort((a, b) -> Double.compare(
+                ((Number) b.get("deliveredRevenue")).doubleValue(),
+                ((Number) a.get("deliveredRevenue")).doubleValue()));
+        return out;
+    }
+
+    public List<Map<String, Object>> getCampaignPerformance(
+            LocalDate fromDate, LocalDate toDate, String channelFilter, String query) {
+        Instant fromInst = fromDate.atStartOfDay(AttributionEnrichmentService.IST_ZONE).toInstant();
+        Instant toInst = toDate.plusDays(1).atStartOfDay(AttributionEnrichmentService.IST_ZONE).toInstant();
+        LocalDateTime fromLdt = fromDate.atStartOfDay();
+        LocalDateTime toLdt = toDate.plusDays(1).atStartOfDay();
+
+        List<Order> orders = findOrdersInRange(fromLdt, toLdt);
+        List<MarketingSession> sessions = findSessionsInRange(fromInst, toInst);
+        List<LeadAttribution> leads = findLeadsInRange(fromInst, toInst);
+
+        Map<String, CampaignAcc> map = new LinkedHashMap<>();
+
+        for (MarketingSession s : sessions) {
+            if (!matchesChannel(s.getChannel(), channelFilter)) continue;
+            if (s.getUtmCampaign() == null || s.getUtmCampaign().isBlank()) continue;
+            String key = campaignKey(s.getUtmCampaign(), s.getUtmSource(), s.getUtmMedium(), s.getUtmId());
+            CampaignAcc acc = map.computeIfAbsent(key, k -> new CampaignAcc(
+                    s.getUtmCampaign(), s.getUtmSource(), s.getUtmMedium(), s.getUtmId(), nonEmpty(s.getChannel(), "Direct")));
+            acc.visitors++;
+        }
+
+        for (LeadAttribution l : leads) {
+            if (!"PARTNER_LEAD".equals(l.getLeadType()) && !"BULK_ENQUIRY".equals(l.getLeadType())) continue;
+            TouchPoint tp = l.getLastTouch() != null ? l.getLastTouch() : l.getFirstTouch();
+            if (tp == null || tp.getUtmCampaign() == null || tp.getUtmCampaign().isBlank()) continue;
+            if (!matchesChannel(l.getChannel(), channelFilter)) continue;
+            String key = campaignKey(tp.getUtmCampaign(), tp.getUtmSource(), tp.getUtmMedium(), tp.getUtmId());
+            CampaignAcc acc = map.computeIfAbsent(key, k -> new CampaignAcc(
+                    tp.getUtmCampaign(), tp.getUtmSource(), tp.getUtmMedium(), tp.getUtmId(), nonEmpty(l.getChannel(), "Direct")));
+            acc.leads++;
+        }
+
+        for (Order o : orders) {
+            AttributionSummary s = o.getAttributionSummary();
+            if (s == null || s.getUtmCampaign() == null || s.getUtmCampaign().isBlank()) continue;
+            if (!matchesChannel(s.getChannel(), channelFilter)) continue;
+            String key = campaignKey(s.getUtmCampaign(), s.getUtmSource(), s.getUtmMedium(), s.getUtmId());
+            CampaignAcc acc = map.computeIfAbsent(key, k -> new CampaignAcc(
+                    s.getUtmCampaign(), s.getUtmSource(), s.getUtmMedium(), s.getUtmId(), nonEmpty(s.getChannel(), "Direct")));
+            acc.orders++;
+            double total = orderTotal(o);
+            acc.createdOrderValue += total;
+            boolean paid = isPaid(o);
+            if (paid) {
+                acc.paidOrders++;
+            }
+            if ("DELIVERED".equalsIgnoreCase(o.getOverallStatus())) {
+                acc.deliveredOrders++;
+                if (paid) acc.deliveredRevenue += total;
+            }
+            String upperStatus = o.getOverallStatus() == null ? "" : o.getOverallStatus().toUpperCase(Locale.ROOT);
+            if ("CANCELLED".equals(upperStatus)) {
+                acc.cancelledOrders++;
+            } else if (RTO_STATUSES.contains(upperStatus)) {
+                acc.rtoOrders++;
+            }
+        }
+
+        String qLower = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (CampaignAcc acc : map.values()) {
+            if (!qLower.isEmpty()) {
+                String hay = (acc.utmCampaign + " " + acc.utmSource + " " + acc.utmMedium + " " + acc.utmId).toLowerCase(Locale.ROOT);
+                if (!hay.contains(qLower)) continue;
+            }
+            out.add(acc.toMap());
+        }
+        out.sort((a, b) -> Double.compare(
+                ((Number) b.get("deliveredRevenue")).doubleValue(),
+                ((Number) a.get("deliveredRevenue")).doubleValue()));
+        return out;
+    }
+
+    public List<Map<String, Object>> getLandingPages(LocalDate fromDate, LocalDate toDate, String channelFilter) {
+        Instant fromInst = fromDate.atStartOfDay(AttributionEnrichmentService.IST_ZONE).toInstant();
+        Instant toInst = toDate.plusDays(1).atStartOfDay(AttributionEnrichmentService.IST_ZONE).toInstant();
+        LocalDateTime fromLdt = fromDate.atStartOfDay();
+        LocalDateTime toLdt = toDate.plusDays(1).atStartOfDay();
+
+        List<MarketingSession> sessions = findSessionsInRange(fromInst, toInst);
+        List<LeadAttribution> leads = findLeadsInRange(fromInst, toInst);
+        List<OrderAttribution> attrs = mongoTemplate.find(
+                Query.query(Criteria.where("orderAt").gte(fromInst).lt(toInst)), OrderAttribution.class);
+
+        Map<String, Order> orderById = new HashMap<>();
+        for (Order o : findOrdersInRange(fromLdt, toLdt)) {
+            orderById.put(o.getId(), o);
+        }
+
+        Map<String, LandingAcc> map = new LinkedHashMap<>();
+        for (MarketingSession s : sessions) {
+            if (!matchesChannel(s.getChannel(), channelFilter)) continue;
+            String url = cleanUrl(s.getLandingPageUrl());
+            if (url.isEmpty()) continue;
+            LandingAcc acc = map.computeIfAbsent(url, u -> new LandingAcc(u, nonEmpty(s.getChannel(), "Direct"), nonEmpty(s.getUtmCampaign(), "")));
+            acc.visitors++;
+        }
+        for (LeadAttribution l : leads) {
+            if (!"PARTNER_LEAD".equals(l.getLeadType()) && !"BULK_ENQUIRY".equals(l.getLeadType())) continue;
+            if (!matchesChannel(l.getChannel(), channelFilter)) continue;
+            TouchPoint tp = l.getLastTouch() != null ? l.getLastTouch() : l.getFirstTouch();
+            String url = tp != null ? cleanUrl(tp.getLandingPageUrl()) : "";
+            if (url.isEmpty()) continue;
+            LandingAcc acc = map.computeIfAbsent(url, u -> new LandingAcc(u, nonEmpty(l.getChannel(), "Direct"), nonEmpty(tp != null ? tp.getUtmCampaign() : null, "")));
+            acc.leads++;
+        }
+        for (OrderAttribution oa : attrs) {
+            if (!matchesChannel(oa.getChannel(), channelFilter)) continue;
+            TouchPoint tp = oa.getLastTouch() != null ? oa.getLastTouch() : oa.getFirstTouch();
+            String url = tp != null ? cleanUrl(tp.getLandingPageUrl()) : "";
+            if (url.isEmpty()) continue;
+            LandingAcc acc = map.computeIfAbsent(url, u -> new LandingAcc(u, nonEmpty(oa.getChannel(), "Direct"), nonEmpty(tp != null ? tp.getUtmCampaign() : null, "")));
+            acc.orders++;
+            Order o = orderById.get(oa.getOrderId());
+            if (o != null && "DELIVERED".equalsIgnoreCase(o.getOverallStatus()) && isPaid(o)) {
+                acc.deliveredOrders++;
+                acc.deliveredRevenue += orderTotal(o);
+            }
+        }
+
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (LandingAcc acc : map.values()) {
+            out.add(acc.toMap());
+        }
+        out.sort((a, b) -> Double.compare(
+                ((Number) b.get("deliveredRevenue")).doubleValue(),
+                ((Number) a.get("deliveredRevenue")).doubleValue()));
+        return out;
+    }
+
+    public Map<String, Object> getOrderAttribution(String orderId, boolean includeIp) {
+        OrderAttribution oa = orderAttributionRepository.findByOrderId(orderId).orElse(null);
+        if (oa == null) return Map.of();
+        return toAttributionDto(oa, includeIp);
+    }
+
+    public Map<String, Object> getLeadAttribution(String leadType, String leadId, boolean includeIp) {
+        LeadAttribution la = leadAttributionRepository.findByLeadTypeAndLeadId(leadType, leadId).orElse(null);
+        if (la == null) return Map.of();
+        Map<String, Object> dto = new LinkedHashMap<>();
+        dto.put("channel", la.getChannel());
+        dto.put("firstTouch", la.getFirstTouch());
+        dto.put("lastTouch", la.getLastTouch());
+        dto.put("deviceType", la.getDeviceType());
+        dto.put("browser", la.getBrowser());
+        dto.put("inAppBrowser", la.getInAppBrowser());
+        dto.put("firstVisitAt", la.getFirstVisitAt());
+        dto.put("convertedAt", la.getConvertedAt());
+        dto.put("daysToConvert", la.getDaysToConvert());
+        if (includeIp) {
+            dto.put("ipAddress", la.getIpAddress());
+        }
+        return dto;
+    }
+
+    public Map<String, Object> toAttributionDto(OrderAttribution oa, boolean includeIp) {
+        Map<String, Object> dto = new LinkedHashMap<>();
+        dto.put("orderId", oa.getOrderId());
+        dto.put("orderNumber", oa.getOrderNumber());
+        dto.put("channel", oa.getChannel());
+        dto.put("firstTouch", oa.getFirstTouch());
+        dto.put("lastTouch", oa.getLastTouch());
+        dto.put("deviceType", oa.getDeviceType());
+        dto.put("browser", oa.getBrowser());
+        dto.put("inAppBrowser", oa.getInAppBrowser());
+        dto.put("firstVisitAt", oa.getFirstVisitAt());
+        dto.put("lastVisitAt", oa.getLastVisitAt());
+        dto.put("orderAt", oa.getOrderAt());
+        dto.put("daysToConvert", oa.getDaysToConvert());
+        dto.put("state", oa.getState());
+        dto.put("pincode", oa.getPincode());
+        dto.put("isReturningCustomer", oa.getIsReturningCustomer());
+        if (includeIp) {
+            dto.put("ipAddress", oa.getIpAddress());
+        }
+        return dto;
+    }
+
+    private PeriodMetrics computePeriod(LocalDate fromDate, LocalDate toDate) {
+        Instant fromInst = fromDate.atStartOfDay(AttributionEnrichmentService.IST_ZONE).toInstant();
+        Instant toInst = toDate.plusDays(1).atStartOfDay(AttributionEnrichmentService.IST_ZONE).toInstant();
+        LocalDateTime fromLdt = fromDate.atStartOfDay();
+        LocalDateTime toLdt = toDate.plusDays(1).atStartOfDay();
+
+        List<Order> orders = findOrdersInRange(fromLdt, toLdt);
+        List<MarketingSession> sessions = findSessionsInRange(fromInst, toInst);
+        List<LeadAttribution> leads = findLeadsInRange(fromInst, toInst);
+
+        PeriodMetrics m = new PeriodMetrics();
+        m.visitors = sessions.size();
+        for (LeadAttribution l : leads) {
+            if ("WHATSAPP_CLICK".equals(l.getLeadType())) m.whatsappClicks++;
+            else if ("CALL_CLICK".equals(l.getLeadType())) m.callClicks++;
+            else m.enquiries++;
+        }
+
+        Map<String, OrderAttribution> attrByOrderId = new HashMap<>();
+        for (OrderAttribution oa : mongoTemplate.find(
+                Query.query(Criteria.where("orderAt").gte(fromInst).lt(toInst)), OrderAttribution.class)) {
+            attrByOrderId.put(oa.getOrderId(), oa);
+        }
+
+        for (Order o : orders) {
+            m.totalOrders++;
+            double total = orderTotal(o);
+            m.createdOrderValue += total;
+            boolean paid = isPaid(o);
+            String upperStatus = o.getOverallStatus() == null ? "" : o.getOverallStatus().toUpperCase(Locale.ROOT);
+            boolean delivered = "DELIVERED".equals(upperStatus);
+            boolean cancelled = "CANCELLED".equals(upperStatus);
+            boolean rto = RTO_STATUSES.contains(upperStatus);
+
+            if (paid) {
+                m.paidOrders++;
+                m.paidOrderValue += amountPaid(o);
+            }
+            if (delivered) {
+                m.deliveredOrders++;
+                if (paid) m.deliveredRevenue += total;
+            } else if (paid && !cancelled && !rto) {
+                m.paidNotDeliveredValue += amountPaid(o);
+            }
+            if (cancelled) {
+                m.cancelledOrders++;
+                m.cancelledOrderValue += total;
+            }
+            if (rto) {
+                m.rtoOrders++;
+                m.rtoOrderValue += total;
+            }
+            if (o.getFinancialSummary() != null && o.getFinancialSummary().getRefundedTotal() != null) {
+                m.refundedValue += o.getFinancialSummary().getRefundedTotal().doubleValue();
+            }
+            OrderAttribution oa = attrByOrderId.get(o.getId());
+            if (oa != null) {
+                if (Boolean.TRUE.equals(oa.getIsReturningCustomer())) m.returningCustomers++;
+                else m.firstTimeCustomers++;
+            }
+        }
+        return m;
+    }
+
+    public List<Order> findOrdersInRange(LocalDateTime fromLdt, LocalDateTime toLdt) {
+        return mongoTemplate.find(
+                Query.query(Criteria.where("placedAt").gte(fromLdt).lt(toLdt)), Order.class);
+    }
+
+    private List<MarketingSession> findSessionsInRange(Instant fromInst, Instant toInst) {
+        return mongoTemplate.find(
+                Query.query(Criteria.where("visitedAt").gte(fromInst).lt(toInst)), MarketingSession.class);
+    }
+
+    private List<LeadAttribution> findLeadsInRange(Instant fromInst, Instant toInst) {
+        return mongoTemplate.find(
+                Query.query(Criteria.where("convertedAt").gte(fromInst).lt(toInst)), LeadAttribution.class);
+    }
+
+    private static boolean isPaid(Order o) {
+        return o.getPayment() != null && "CAPTURED".equalsIgnoreCase(o.getPayment().getStatus());
+    }
+
+    private static double orderTotal(Order o) {
+        if (o.getFinancialSummary() == null) return 0.0;
+        if (o.getFinancialSummary().getOriginalOrderTotal() != null) {
+            return o.getFinancialSummary().getOriginalOrderTotal().doubleValue();
+        }
+        return o.getFinancialSummary().getCurrentOrderTotal() != null
+                ? o.getFinancialSummary().getCurrentOrderTotal().doubleValue()
+                : 0.0;
+    }
+
+    private static double amountPaid(Order o) {
+        if (o.getPayment() == null || o.getPayment().getAmountPaid() == null) return 0.0;
+        return o.getPayment().getAmountPaid().doubleValue();
+    }
+
+    private static String campaignKey(String camp, String src, String med, String id) {
+        return (nonEmpty(camp, "") + "|" + nonEmpty(src, "") + "|" + nonEmpty(med, "") + "|" + nonEmpty(id, ""))
+                .toLowerCase(Locale.ROOT);
+    }
+
+    private static boolean matchesChannel(String ch, String filter) {
+        if (filter == null || filter.isBlank() || "ALL".equalsIgnoreCase(filter)) return true;
+        return nonEmpty(ch, "Direct").equalsIgnoreCase(filter.trim());
+    }
+
+    private static String cleanUrl(String url) {
+        if (url == null || url.isBlank()) return "";
+        int q = url.indexOf('?');
+        return q > 0 ? url.substring(0, q) : url;
+    }
+
+    private static String nonEmpty(String v, String fallback) {
+        return (v == null || v.isBlank()) ? fallback : v.trim();
+    }
+
+    private static class PeriodMetrics {
+        long visitors, enquiries, whatsappClicks, callClicks;
+        long totalOrders, paidOrders, deliveredOrders, cancelledOrders, rtoOrders;
+        long firstTimeCustomers, returningCustomers;
+        double createdOrderValue, paidOrderValue, deliveredRevenue, paidNotDeliveredValue;
+        double cancelledOrderValue, rtoOrderValue, refundedValue;
+
+        Map<String, Object> toMap() {
+            double convRate = visitors > 0 ? (totalOrders * 100.0) / visitors : 0.0;
+            double leadToOrder = enquiries > 0 ? (totalOrders * 100.0) / enquiries : 0.0;
+            double aov = deliveredOrders > 0 ? deliveredRevenue / deliveredOrders : 0.0;
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("visitors", visitors);
+            m.put("enquiries", enquiries);
+            m.put("whatsappClicks", whatsappClicks);
+            m.put("callClicks", callClicks);
+            m.put("totalOrders", totalOrders);
+            m.put("paidOrders", paidOrders);
+            m.put("deliveredOrders", deliveredOrders);
+            m.put("cancelledOrders", cancelledOrders);
+            m.put("rtoOrders", rtoOrders);
+            m.put("createdOrderValue", Math.round(createdOrderValue * 100.0) / 100.0);
+            m.put("paidOrderValue", Math.round(paidOrderValue * 100.0) / 100.0);
+            m.put("deliveredRevenue", Math.round(deliveredRevenue * 100.0) / 100.0);
+            m.put("paidNotDeliveredValue", Math.round(paidNotDeliveredValue * 100.0) / 100.0);
+            m.put("cancelledOrderValue", Math.round(cancelledOrderValue * 100.0) / 100.0);
+            m.put("rtoOrderValue", Math.round(rtoOrderValue * 100.0) / 100.0);
+            m.put("refundedValue", Math.round(refundedValue * 100.0) / 100.0);
+            m.put("conversionRate", Math.round(convRate * 100.0) / 100.0);
+            m.put("leadToOrderRate", Math.round(leadToOrder * 100.0) / 100.0);
+            m.put("aov", Math.round(aov * 100.0) / 100.0);
+            m.put("firstTimeCustomers", firstTimeCustomers);
+            m.put("returningCustomers", returningCustomers);
+            return m;
+        }
+    }
+
+    private static class ChannelAcc {
+        final String channel;
+        long visitors, leads, orders, paidOrders, deliveredOrders, cancelledOrders, rtoOrders;
+        double createdOrderValue, paidOrderValue, deliveredRevenue, cancelledValue, rtoValue;
+        long totalDaysToConvert, daysSamples;
+        final Set<String> customerIds = new HashSet<>();
+
+        ChannelAcc(String channel) { this.channel = channel; }
+
+        Map<String, Object> toMap() {
+            double aov = deliveredOrders > 0 ? deliveredRevenue / deliveredOrders : 0.0;
+            double convRate = visitors > 0 ? (orders * 100.0) / visitors : 0.0;
+            double avgDays = daysSamples > 0 ? (totalDaysToConvert * 1.0) / daysSamples : 0.0;
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("channel", channel);
+            m.put("visitors", visitors);
+            m.put("uniqueCustomers", customerIds.size());
+            m.put("leads", leads);
+            m.put("orders", orders);
+            m.put("paidOrders", paidOrders);
+            m.put("deliveredOrders", deliveredOrders);
+            m.put("cancelledOrders", cancelledOrders);
+            m.put("rtoOrders", rtoOrders);
+            m.put("createdOrderValue", Math.round(createdOrderValue * 100.0) / 100.0);
+            m.put("paidOrderValue", Math.round(paidOrderValue * 100.0) / 100.0);
+            m.put("deliveredRevenue", Math.round(deliveredRevenue * 100.0) / 100.0);
+            m.put("aov", Math.round(aov * 100.0) / 100.0);
+            m.put("conversionRate", Math.round(convRate * 100.0) / 100.0);
+            m.put("avgDaysToConvert", Math.round(avgDays * 10.0) / 10.0);
+            return m;
+        }
+    }
+
+    private static class CampaignAcc {
+        final String utmCampaign, utmSource, utmMedium, utmId, channel;
+        long visitors, leads, orders, paidOrders, deliveredOrders, cancelledOrders, rtoOrders;
+        double createdOrderValue, deliveredRevenue;
+
+        CampaignAcc(String c, String s, String m, String id, String ch) {
+            this.utmCampaign = nonEmpty(c, "");
+            this.utmSource = nonEmpty(s, "");
+            this.utmMedium = nonEmpty(m, "");
+            this.utmId = nonEmpty(id, "");
+            this.channel = ch;
+        }
+
+        Map<String, Object> toMap() {
+            double aov = deliveredOrders > 0 ? deliveredRevenue / deliveredOrders : 0.0;
+            double convRate = visitors > 0 ? (orders * 100.0) / visitors : 0.0;
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("utmCampaign", utmCampaign);
+            m.put("utmSource", utmSource);
+            m.put("utmMedium", utmMedium);
+            m.put("utmId", utmId);
+            m.put("channel", channel);
+            m.put("visitors", visitors);
+            m.put("leads", leads);
+            m.put("orders", orders);
+            m.put("paidOrders", paidOrders);
+            m.put("deliveredOrders", deliveredOrders);
+            m.put("cancelledOrders", cancelledOrders);
+            m.put("rtoOrders", rtoOrders);
+            m.put("createdOrderValue", Math.round(createdOrderValue * 100.0) / 100.0);
+            m.put("deliveredRevenue", Math.round(deliveredRevenue * 100.0) / 100.0);
+            m.put("aov", Math.round(aov * 100.0) / 100.0);
+            m.put("conversionRate", Math.round(convRate * 100.0) / 100.0);
+            return m;
+        }
+    }
+
+    private static class LandingAcc {
+        final String landingPageUrl, channel, utmCampaign;
+        long visitors, leads, orders, deliveredOrders;
+        double deliveredRevenue;
+
+        LandingAcc(String url, String ch, String camp) {
+            this.landingPageUrl = url;
+            this.channel = ch;
+            this.utmCampaign = camp;
+        }
+
+        Map<String, Object> toMap() {
+            double convRate = visitors > 0 ? (orders * 100.0) / visitors : 0.0;
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("landingPageUrl", landingPageUrl);
+            m.put("channel", channel);
+            m.put("utmCampaign", utmCampaign);
+            m.put("visitors", visitors);
+            m.put("leads", leads);
+            m.put("orders", orders);
+            m.put("deliveredOrders", deliveredOrders);
+            m.put("deliveredRevenue", Math.round(deliveredRevenue * 100.0) / 100.0);
+            m.put("conversionRate", Math.round(convRate * 100.0) / 100.0);
+            return m;
+        }
+    }
+}

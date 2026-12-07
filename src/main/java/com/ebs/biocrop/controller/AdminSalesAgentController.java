@@ -54,10 +54,10 @@ public class AdminSalesAgentController {
     }
 
     @GetMapping
-    @Operation(summary = "List all sales agents and available RBAC permissions")
+    @Operation(summary = "List all staff accounts (sales agents & marketing) and available RBAC permissions")
     public ResponseEntity<ApiResponse<Map<String, Object>>> listSalesAgents() {
         List<User> agents = mongoTemplate.find(
-                Query.query(Criteria.where("role").is(UserRole.ROLE_SALES_AGENT.name())
+                Query.query(Criteria.where("role").in(UserRole.ROLE_SALES_AGENT.name(), UserRole.ROLE_MARKETING.name())
                         .and("isDeleted").ne(true)),
                 User.class);
         agents.sort(Comparator.comparing(User::getCreatedAt, Comparator.nullsLast(Comparator.reverseOrder())));
@@ -93,7 +93,11 @@ public class AdminSalesAgentController {
                 ? request.password().trim()
                 : generateRandomPassword(10);
 
-        User agent = new User(phone, UserRole.ROLE_SALES_AGENT);
+        UserRole targetRole = "ROLE_MARKETING".equalsIgnoreCase(request.role())
+                ? UserRole.ROLE_MARKETING
+                : UserRole.ROLE_SALES_AGENT;
+
+        User agent = new User(phone, targetRole);
         agent.setEmail(email);
         agent.setFirstName(request.firstName().trim());
         agent.setLastName(request.lastName() == null ? "" : request.lastName().trim());
@@ -192,9 +196,10 @@ public class AdminSalesAgentController {
 
     private User requireSalesAgent(String id) {
         User user = userRepository.findById(id)
-                .orElseThrow(() -> new ResourceNotFoundException("Sales Agent", "id", id));
-        if (user.getRole() != UserRole.ROLE_SALES_AGENT || Boolean.TRUE.equals(user.getIsDeleted())) {
-            throw new ResourceNotFoundException("Sales Agent", "id", id);
+                .orElseThrow(() -> new ResourceNotFoundException("Staff User", "id", id));
+        if ((user.getRole() != UserRole.ROLE_SALES_AGENT && user.getRole() != UserRole.ROLE_MARKETING)
+                || Boolean.TRUE.equals(user.getIsDeleted())) {
+            throw new ResourceNotFoundException("Staff User", "id", id);
         }
         return user;
     }
@@ -258,7 +263,8 @@ public class AdminSalesAgentController {
             @NotBlank @Email String email,
             String phoneNumber,
             String password,
-            Set<String> permissions
+            Set<String> permissions,
+            String role
     ) {}
 
     public record UpdatePermissionsRequest(Set<String> permissions) {}

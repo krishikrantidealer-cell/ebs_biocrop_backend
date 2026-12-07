@@ -85,6 +85,9 @@ public class FastrrCatalogController {
     private ObjectMapper objectMapper;
 
     @Autowired(required = false)
+    private com.ebs.biocrop.service.AttributionPersistenceService attributionPersistenceService;
+
+    @Autowired(required = false)
     private CategoryRepository categoryRepository;
 
     @Autowired(required = false)
@@ -475,6 +478,16 @@ public class FastrrCatalogController {
 
         String redirectUrl = request.get("redirectUrl") != null ? String.valueOf(request.get("redirectUrl")) : null;
         Map<String, Object> tokenData = fastrrCheckoutService.createCheckoutToken(fastrrItems, redirectUrl);
+        if (attributionPersistenceService != null && tokenData.get("fastrrOrderId") != null) {
+            try {
+                @SuppressWarnings("unchecked")
+                Map<String, Object> attr = request.get("attribution") instanceof Map
+                        ? (Map<String, Object>) request.get("attribution")
+                        : null;
+                attributionPersistenceService.savePendingAttribution(
+                        "fastrr:" + tokenData.get("fastrrOrderId"), null, attr, null);
+            } catch (Exception ignored) {}
+        }
         return ResponseEntity.ok(ApiResponse.ok("Fastrr checkout token generated", tokenData));
     }
 

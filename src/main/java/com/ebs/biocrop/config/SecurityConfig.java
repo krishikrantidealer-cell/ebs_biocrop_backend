@@ -71,18 +71,21 @@ public class SecurityConfig {
                         .requestMatchers("/api/v1/admin/sales-agents/**").hasRole("ADMIN")
                         .requestMatchers("/api/v1/admin/reviews/**").hasRole("ADMIN")
                         .requestMatchers("/api/v1/admin/blogs/**").hasRole("ADMIN")
-                        .requestMatchers("/api/v1/admin/orders/**").hasAnyRole("ADMIN", "SALES_AGENT")
+                        .requestMatchers("/api/v1/admin/marketing/**").hasAnyRole("ADMIN", "MARKETING")
+                        .requestMatchers("/api/v1/admin/partner-leads/**", "/api/v1/admin/bulk-enquiries/**").hasAnyRole("ADMIN", "SALES_AGENT", "MARKETING")
+                        .requestMatchers("/api/v1/admin/orders/**").hasAnyRole("ADMIN", "SALES_AGENT", "MARKETING")
                         .requestMatchers("/api/v1/admin/users/**").hasAnyRole("ADMIN", "SALES_AGENT")
-                        .requestMatchers("/api/v1/admin/collections/**").hasAnyRole("ADMIN", "SALES_AGENT")
-                        .requestMatchers("/api/v1/admin/merchandising/**").hasAnyRole("ADMIN", "SALES_AGENT")
-                        .requestMatchers("/api/v1/admin/categories/**", "/api/v1/admin/products/**", "/api/v1/admin/technical-names/**").hasAnyRole("ADMIN", "SALES_AGENT")
+                        .requestMatchers("/api/v1/admin/collections/**").hasAnyRole("ADMIN", "SALES_AGENT", "MARKETING")
+                        .requestMatchers("/api/v1/admin/merchandising/**").hasAnyRole("ADMIN", "SALES_AGENT", "MARKETING")
+                        .requestMatchers("/api/v1/admin/categories/**", "/api/v1/admin/products/**", "/api/v1/admin/technical-names/**").hasAnyRole("ADMIN", "SALES_AGENT", "MARKETING")
                         .requestMatchers(HttpMethod.GET, "/api/v1/seller/technical-names/**").hasAnyRole("SELLER", "ADMIN", "SALES_AGENT")
                         .requestMatchers(HttpMethod.POST, "/api/v1/variant-labels/**").hasAnyRole("SELLER", "ADMIN")
                         .requestMatchers(HttpMethod.PUT, "/api/v1/variant-labels/**").hasAnyRole("SELLER", "ADMIN")
                         .requestMatchers(HttpMethod.DELETE, "/api/v1/variant-labels/**").hasAnyRole("SELLER", "ADMIN")
                         .requestMatchers("/api/v1/seller/**").hasRole("SELLER")
                         .requestMatchers(HttpMethod.GET, "/api/v1/checkout/serviceability").permitAll()
-                        .requestMatchers(HttpMethod.POST, "/api/v1/checkout/webhook", "/api/v1/partner-leads", "/api/v1/bulk-enquiries").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/checkout/webhook", "/api/v1/partner-leads", "/api/v1/bulk-enquiries", "/api/v1/tracking/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/tracking/**").permitAll()
                         .requestMatchers("/api/v1/cart/**").hasRole("CUSTOMER")
                         .requestMatchers("/api/v1/wishlist/**").hasRole("CUSTOMER")
                         .requestMatchers("/api/v1/checkout/**").hasRole("CUSTOMER")
@@ -90,7 +93,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/v1/products/*/reviews").hasRole("CUSTOMER")
 
 
-                        .requestMatchers("/api/v1/auth/password/setup").hasAnyRole("ADMIN", "SELLER", "SALES_AGENT")
+                        .requestMatchers("/api/v1/auth/password/setup").hasAnyRole("ADMIN", "SELLER", "SALES_AGENT", "MARKETING")
                         .requestMatchers(HttpMethod.GET,
                                 "/api/v1/products/**",
                                 "/api/v1/categories/**",

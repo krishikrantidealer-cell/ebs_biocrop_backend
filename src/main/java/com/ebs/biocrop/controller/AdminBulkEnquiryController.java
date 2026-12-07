@@ -29,14 +29,14 @@ public class AdminBulkEnquiryController {
     }
 
     @GetMapping
-    @PreAuthorize("hasRole('ADMIN') or @permissionGuard.has(authentication, 'USERS_SELLERS_VIEW')")
+    @PreAuthorize("hasRole('ADMIN') or @permissionGuard.hasAny(authentication, 'USERS_SELLERS_VIEW', 'LEADS_VIEW', 'LEADS_MANAGE')")
     @Operation(summary = "List all bulk enquiries newest first")
     public ResponseEntity<ApiResponse<List<BulkEnquiry>>> list() {
         return ResponseEntity.ok(ApiResponse.ok("Bulk enquiries retrieved", repository.findAllByOrderByCreatedAtDesc()));
     }
 
     @PatchMapping("/{id}")
-    @PreAuthorize("hasRole('ADMIN') or @permissionGuard.has(authentication, 'USERS_SELLERS_VIEW')")
+    @PreAuthorize("hasRole('ADMIN') or @permissionGuard.hasAny(authentication, 'USERS_SELLERS_VIEW', 'LEADS_VIEW', 'LEADS_MANAGE')")
     @Operation(summary = "Update bulk enquiry status or notes")
     public ResponseEntity<ApiResponse<BulkEnquiry>> update(
             @PathVariable String id,

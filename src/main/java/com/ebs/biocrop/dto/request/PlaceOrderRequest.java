@@ -104,4 +104,8 @@ public class PlaceOrderRequest {
         public String getPincode() { return pincode; }
         public void setPincode(String pincode) { this.pincode = pincode; }
     }
+
+    private java.util.Map<String, Object> attribution;
+    public java.util.Map<String, Object> getAttribution() { return attribution; }
+    public void setAttribution(java.util.Map<String, Object> attribution) { this.attribution = attribution; }
 }

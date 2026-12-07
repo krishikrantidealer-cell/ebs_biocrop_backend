@@ -64,6 +64,7 @@ public class Order {
     private Boolean stockReserved = false;
     @Field(write = Field.Write.ALWAYS)
     private String orderSource;
+    private AttributionSummary attributionSummary;
     @Field(write = Field.Write.ALWAYS)
     private String createdByRole;
     @Field(write = Field.Write.ALWAYS)
@@ -132,6 +133,9 @@ public class Order {
     public void setStockReserved(Boolean stockReserved) { this.stockReserved = stockReserved == null ? false : stockReserved; }
     public String getOrderSource() { return orderSource; }
     public void setOrderSource(String orderSource) { this.orderSource = orderSource; }
+
+    public AttributionSummary getAttributionSummary() { return attributionSummary; }
+    public void setAttributionSummary(AttributionSummary attributionSummary) { this.attributionSummary = attributionSummary; }
     public String getCreatedByRole() { return createdByRole; }
     public void setCreatedByRole(String createdByRole) { this.createdByRole = createdByRole; }
     public String getCreatedByName() { return createdByName; }

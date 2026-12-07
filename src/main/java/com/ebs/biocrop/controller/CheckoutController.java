@@ -43,6 +43,9 @@ public class CheckoutController {
 
     private static final Logger log = LoggerFactory.getLogger(CheckoutController.class);
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ebs.biocrop.service.AttributionPersistenceService attributionPersistenceService;
+
     private final CartService cartService;
     private final OrderPlacementService orderPlacementService;
     private final OrderRepository orderRepository;
@@ -137,7 +140,8 @@ public class CheckoutController {
     public ResponseEntity<ApiResponse<CheckoutPaymentInitResponse>> initiatePayment(
             @AuthenticationPrincipal CustomUserDetails customer,
             @RequestHeader("Idempotency-Key") String idempotencyKey,
-            @Valid @RequestBody CheckoutPaymentInitRequest request) {
+            @Valid @RequestBody CheckoutPaymentInitRequest request,
+            jakarta.servlet.http.HttpServletRequest httpRequest) {
 
         if (!razorpayService.isConfigured()) {
             throw new AppException("Payment integration is not configured", HttpStatus.SERVICE_UNAVAILABLE);
@@ -178,6 +182,15 @@ public class CheckoutController {
         );
 
         RazorpayOrderResult rzpOrder = razorpayService.createOrder(amountToPay, receipt, "INR", notes);
+        if (attributionPersistenceService != null) {
+            try {
+                Map<String, Object> attr = request.getAttribution() != null
+                        ? request.getAttribution()
+                        : orderRequest.getAttribution();
+                attributionPersistenceService.savePendingAttribution(
+                        "rzp:" + rzpOrder.orderId(), customer.getId(), attr, httpRequest);
+            } catch (Exception ignored) {}
+        }
 
         User user = userRepository.findById(customer.getId()).orElse(null);
         String customerName = "Farmer Customer";
@@ -214,7 +227,8 @@ public class CheckoutController {
     public ResponseEntity<ApiResponse<OrderResponse>> confirmOrder(
             @AuthenticationPrincipal CustomUserDetails customer,
             @RequestHeader("Idempotency-Key") String idempotencyKey,
-            @Valid @RequestBody CheckoutConfirmRequest confirmRequest) {
+            @Valid @RequestBody CheckoutConfirmRequest confirmRequest,
+            jakarta.servlet.http.HttpServletRequest httpRequest) {
 
         if (!razorpayService.isConfigured()) {
             throw new AppException("Payment integration is not configured", HttpStatus.SERVICE_UNAVAILABLE);
@@ -272,6 +286,15 @@ public class CheckoutController {
         order = orderRepository.save(order);
         Order confirmed = orderLifecycleService.recordAdvancePaymentCaptured(order.getId(), rzpPaymentId,
                 BigDecimal.valueOf(paymentDetails.amountPaise(), 2));
+        if (attributionPersistenceService != null) {
+            try {
+                Map<String, Object> attr = confirmRequest.getAttribution() != null
+                        ? confirmRequest.getAttribution()
+                        : (confirmRequest.getOrderRequest() != null ? confirmRequest.getOrderRequest().getAttribution() : null);
+                attributionPersistenceService.bindOrderAttribution(
+                        confirmed, attr, "rzp:" + rzpOrderId, httpRequest);
+            } catch (Exception ignored) {}
+        }
         return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.ok("Checkout order payment confirmed",
                 OrderResponse.forCustomer(confirmed)));
     }
