@@ -61,7 +61,6 @@ public class PartnerLeadController {
 
         if (name.isEmpty()) throw new AppException("Name is required", HttpStatus.BAD_REQUEST);
         if (phone.isEmpty()) throw new AppException("Phone number is required", HttpStatus.BAD_REQUEST);
-        if (email.isEmpty()) throw new AppException("Email is required", HttpStatus.BAD_REQUEST);
         if (state.isEmpty()) throw new AppException("State is required", HttpStatus.BAD_REQUEST);
         if (city.isEmpty()) throw new AppException("City is required", HttpStatus.BAD_REQUEST);
         if (pincode.isEmpty()) throw new AppException("Pin code is required", HttpStatus.BAD_REQUEST);
