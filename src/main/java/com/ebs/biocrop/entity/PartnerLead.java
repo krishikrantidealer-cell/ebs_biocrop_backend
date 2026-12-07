@@ -22,6 +22,11 @@ public class PartnerLead {
     private String companyName;
     private String webAddress;
     private String companyActivities;
+    private String sellerType;
+    private String productCategories;
+    private String approxSkuCount;
+    private String gstNumber;
+    private String licenseType;
 
     @Indexed
     private String status = "NEW";
@@ -64,6 +69,21 @@ public class PartnerLead {
 
     public String getCompanyActivities() { return companyActivities; }
     public void setCompanyActivities(String companyActivities) { this.companyActivities = companyActivities; }
+
+    public String getSellerType() { return sellerType; }
+    public void setSellerType(String sellerType) { this.sellerType = sellerType; }
+
+    public String getProductCategories() { return productCategories; }
+    public void setProductCategories(String productCategories) { this.productCategories = productCategories; }
+
+    public String getApproxSkuCount() { return approxSkuCount; }
+    public void setApproxSkuCount(String approxSkuCount) { this.approxSkuCount = approxSkuCount; }
+
+    public String getGstNumber() { return gstNumber; }
+    public void setGstNumber(String gstNumber) { this.gstNumber = gstNumber; }
+
+    public String getLicenseType() { return licenseType; }
+    public void setLicenseType(String licenseType) { this.licenseType = licenseType; }
 
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }

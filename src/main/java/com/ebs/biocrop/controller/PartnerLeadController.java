@@ -78,6 +78,11 @@ public class PartnerLeadController {
         lead.setCompanyName(companyName);
         lead.setWebAddress(webAddress);
         lead.setCompanyActivities(activities);
+        lead.setSellerType(str(body.get("sellerType")));
+        lead.setProductCategories(str(body.get("productCategories")));
+        lead.setApproxSkuCount(str(body.get("approxSkuCount")));
+        lead.setGstNumber(str(body.get("gstNumber")).toUpperCase());
+        lead.setLicenseType(str(body.get("licenseType")));
         lead.setStatus("NEW");
         Instant now = Instant.now();
         lead.setCreatedAt(now);
