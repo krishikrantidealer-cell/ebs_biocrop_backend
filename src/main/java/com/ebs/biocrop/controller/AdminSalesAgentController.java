@@ -111,6 +111,48 @@ public class AdminSalesAgentController {
                 .body(ApiResponse.ok("Sales agent created", toAgentDto(saved, rawPassword)));
     }
 
+    @PutMapping("/{id}")
+    @Operation(summary = "Update a sales or marketing agent profile, role, and permissions")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> updateAgent(
+            @PathVariable String id,
+            @RequestBody UpdateAgentRequest request) {
+        User agent = requireSalesAgent(id);
+        if (request.firstName() != null && !request.firstName().isBlank()) {
+            agent.setFirstName(request.firstName().trim());
+        }
+        if (request.lastName() != null) {
+            agent.setLastName(request.lastName().trim());
+        }
+        if (request.phoneNumber() != null && !request.phoneNumber().isBlank()) {
+            agent.setPhoneNumber(request.phoneNumber().trim());
+        }
+        if (request.role() != null && !request.role().isBlank()) {
+            String normalizedRole = request.role().trim().toUpperCase(Locale.ROOT);
+            if ("ROLE_MARKETING".equals(normalizedRole) || "MARKETING".equals(normalizedRole)) {
+                agent.setRole(UserRole.ROLE_MARKETING);
+            } else if ("ROLE_SALES_AGENT".equals(normalizedRole) || "SALES_AGENT".equals(normalizedRole)) {
+                agent.setRole(UserRole.ROLE_SALES_AGENT);
+            }
+        }
+        if (request.permissions() != null) {
+            agent.setPermissions(sanitizePermissions(request.permissions()));
+        }
+        agent.setUpdatedAt(LocalDateTime.now());
+        User saved = userRepository.save(agent);
+
+        boolean active = !Boolean.TRUE.equals(saved.getIsBlocked())
+                && !Boolean.TRUE.equals(saved.getIsDeleted())
+                && "ACTIVE".equalsIgnoreCase(saved.getStatus());
+
+        webSocketService.sendToUser(saved.getId(), "sales:permissions_updated", Map.of(
+                "userId", saved.getId(),
+                "permissions", saved.getPermissions(),
+                "active", active
+        ));
+
+        return ResponseEntity.ok(ApiResponse.ok("Agent updated", toAgentDto(saved, null)));
+    }
+
     @PatchMapping("/{id}/permissions")
     @Operation(summary = "Update a sales agent's permissions and push live WebSocket update")
     public ResponseEntity<ApiResponse<Map<String, Object>>> updatePermissions(
@@ -268,6 +310,14 @@ public class AdminSalesAgentController {
     ) {}
 
     public record UpdatePermissionsRequest(Set<String> permissions) {}
+
+    public record UpdateAgentRequest(
+            String firstName,
+            String lastName,
+            String phoneNumber,
+            String role,
+            Set<String> permissions
+    ) {}
 
     public record UpdateStatusRequest(Boolean blocked, Boolean resetPassword, String newPassword) {}
 }
