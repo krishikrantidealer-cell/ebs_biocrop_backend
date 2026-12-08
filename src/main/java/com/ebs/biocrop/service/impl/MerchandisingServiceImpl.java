@@ -598,7 +598,10 @@ public class MerchandisingServiceImpl implements MerchandisingService {
         item.put("surfaceType", p != null && p.getSurfaceType() != null ? p.getSurfaceType() : type);
         item.put("refId", refId);
         item.put("parentRefId", parentRefId);
-        item.put("title", p != null && p.getTitle() != null ? p.getTitle() : title);
+        String resolvedTitle = (MerchandisingSurface.TYPE_BRAND.equals(type) && title != null && !title.isBlank())
+                ? title
+                : (p != null && p.getTitle() != null ? p.getTitle() : title);
+        item.put("title", resolvedTitle);
         item.put("groupLabel", groupLabel);
         item.put("imageUrl", imageUrl != null ? imageUrl.trim() : "");
         item.put("sectionEnabled", p == null || Boolean.TRUE.equals(p.getSectionEnabled()));
@@ -1056,9 +1059,7 @@ public class MerchandisingServiceImpl implements MerchandisingService {
     }
 
     private static String preferredBrandLabel(String raw, String slug) {
-        if ("ebs-essential-bio-crop-science".equals(slug)) return "EBS Crop Care";
-        if ("syngenta".equals(slug)) return "Syngenta";
-        return raw.replaceAll("\\s+", " ").trim();
+        return raw == null ? "" : raw.replaceAll("\\s+", " ").trim();
     }
 
     private static String normalizeSlug(String raw) {
