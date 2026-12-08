@@ -38,6 +38,7 @@ public class GoogleMerchantSyncService {
 
     private static final Logger log = LoggerFactory.getLogger(GoogleMerchantSyncService.class);
     private static final String MERCHANT_API_BASE = "https://merchantapi.googleapis.com/products/v1";
+    private static final String MERCHANT_ACCOUNTS_BASE = "https://merchantapi.googleapis.com/accounts/v1";
     private static final String CONTENT_SCOPE = "https://www.googleapis.com/auth/content";
 
     @Value("${app.merchant.enabled:true}")
@@ -48,6 +49,9 @@ public class GoogleMerchantSyncService {
 
     @Value("${app.merchant.data-source-id:10804537042}")
     private String dataSourceId;
+
+    @Value("${app.merchant.developer-email:ebs4socioxpark@gmail.com}")
+    private String developerEmail;
 
     @Value("${app.merchant.content-language:en}")
     private String contentLanguage;
@@ -62,6 +66,7 @@ public class GoogleMerchantSyncService {
     private final HttpClient httpClient;
 
     private volatile GoogleCredentials cachedCredentials;
+    private final AtomicBoolean developerRegistered = new AtomicBoolean(false);
     private final AtomicBoolean fullSyncRunning = new AtomicBoolean(false);
     private volatile Map<String, Object> lastFullSyncSummary = Map.of("status", "IDLE");
 
@@ -120,6 +125,7 @@ public class GoogleMerchantSyncService {
             return running;
         }
 
+        ensureDeveloperRegistered(token);
         CompletableFuture.runAsync(() -> runFullSyncParallel(token));
 
         summary.put("status", "STARTED");
@@ -322,6 +328,30 @@ public class GoogleMerchantSyncService {
             return resp.statusCode() >= 200 && resp.statusCode() < 300;
         } catch (Exception ex) {
             return false;
+        }
+    }
+
+    private void ensureDeveloperRegistered(String token) {
+        if (developerRegistered.get()) return;
+        try {
+            String url = MERCHANT_ACCOUNTS_BASE + "/accounts/" + accountId + "/developerRegistration:registerGcp";
+            String body = objectMapper.writeValueAsString(Map.of("developerEmail", developerEmail));
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create(url))
+                    .timeout(Duration.ofSeconds(10))
+                    .header("Authorization", "Bearer " + token)
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(body))
+                    .build();
+            HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+            if (resp.statusCode() >= 200 && resp.statusCode() < 300) {
+                developerRegistered.set(true);
+                log.info("[MERCHANT-SYNC] Registered GCP project with Merchant account {}: {}", accountId, resp.body());
+            } else {
+                log.warn("[MERCHANT-SYNC] developerRegistration:registerGcp returned HTTP {}: {}", resp.statusCode(), resp.body());
+            }
+        } catch (Exception ex) {
+            log.warn("[MERCHANT-SYNC] developerRegistration:registerGcp failed: {}", ex.getMessage());
         }
     }
 
