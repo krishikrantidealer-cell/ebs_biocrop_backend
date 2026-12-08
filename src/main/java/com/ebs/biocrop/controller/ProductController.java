@@ -19,6 +19,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.data.domain.Page;
 import org.springframework.http.CacheControl;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -27,7 +28,10 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 @RestController
@@ -148,6 +152,163 @@ public class ProductController {
         String normalizedKey = q == null ? "" : q.trim().toLowerCase();
         return pageResponse("search=" + normalizedKey + "|page=" + resolvedPage + "|size=" + resolvedSize,
                 () -> productCatalog.search(q, resolvedPage, resolvedSize), "Products retrieved successfully");
+    }
+
+    @GetMapping(value = "/merchant-feed.xml", produces = MediaType.APPLICATION_XML_VALUE)
+    @Operation(summary = "Google Merchant Center RSS 2.0 XML product feed")
+    public ResponseEntity<String> getGoogleMerchantFeed() {
+        List<PublicProductResponse> allProducts = new ArrayList<>();
+        int pageNum = 0;
+        while (pageNum < 20) {
+            Page<Product> page = productCatalog.listPublic(pageNum, 500);
+            PagedResponse<PublicProductResponse> mapped = mapPage(page);
+            if (mapped.content() != null) {
+                allProducts.addAll(mapped.content());
+            }
+            if (mapped.last() || mapped.content() == null || mapped.content().isEmpty()) {
+                break;
+            }
+            pageNum++;
+        }
+
+        StringBuilder xml = new StringBuilder(65536);
+        xml.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+        xml.append("<rss xmlns:g=\"http://base.google.com/ns/1.0\" version=\"2.0\">\n");
+        xml.append("  <channel>\n");
+        xml.append("    <title>EBS Krishi Dukaan</title>\n");
+        xml.append("    <link>https://ebskrishidukaan.com</link>\n");
+        xml.append("    <description>EBS Krishi Dukaan Agricultural Inputs Catalog</description>\n");
+
+        for (PublicProductResponse p : allProducts) {
+            if (!Boolean.TRUE.equals(p.isAvailable())) continue;
+            if (p.variants() == null || p.variants().isEmpty()) continue;
+
+            List<String> images = new ArrayList<>();
+            if (p.productImages() != null) {
+                p.productImages().stream()
+                        .sorted(Comparator.comparingInt(img -> img.displayOrder() != null ? img.displayOrder() : 0))
+                        .forEach(img -> {
+                            String url = (img.midUrl() != null && !img.midUrl().isBlank())
+                                    ? img.midUrl().trim()
+                                    : (img.lowUrl() != null ? img.lowUrl().trim() : "");
+                            if (!url.isBlank() && !images.contains(url)) {
+                                images.add(url);
+                            }
+                        });
+            }
+            if (images.isEmpty()) continue;
+
+            String primaryImage = images.get(0);
+            String baseTitle = p.title() != null ? p.title().trim() : "Agricultural Input";
+            String plainDesc = stripHtml(p.description());
+            if (plainDesc.isBlank()) plainDesc = baseTitle;
+            if (plainDesc.length() > 5000) plainDesc = plainDesc.substring(0, 4997) + "...";
+
+            String brand = (p.brandName() != null && !p.brandName().isBlank())
+                    ? p.brandName().trim()
+                    : ((p.sellerName() != null && !p.sellerName().isBlank())
+                            ? p.sellerName().trim()
+                            : "EBS Krishi Dukaan");
+            String productUrl = "https://ebskrishidukaan.com/#/product/" + p.id();
+            boolean hasMultipleVariants = p.variants().size() > 1;
+
+            for (PublicProductResponse.PublicVariant v : p.variants()) {
+                if (v.displayRate() == null || v.displayRate() <= 0) continue;
+
+                String itemId = (v.sku() != null && !v.sku().isBlank()) ? v.sku().trim() : v.id();
+                if (itemId == null || itemId.isBlank()) continue;
+
+                String label = v.label() != null ? v.label().trim() : "";
+                String itemTitle = (!label.isBlank() && !baseTitle.toLowerCase(Locale.ROOT).contains(label.toLowerCase(Locale.ROOT)))
+                        ? baseTitle + " - " + label
+                        : baseTitle;
+                if (itemTitle.length() > 150) itemTitle = itemTitle.substring(0, 147) + "...";
+
+                String availability = (v.stock() != null && v.stock() > 0) ? "in_stock" : "out_of_stock";
+                double rate = v.displayRate();
+                Double mrp = v.printedMrp();
+
+                xml.append("    <item>\n");
+                appendXmlTag(xml, "g:id", itemId);
+                if (hasMultipleVariants && p.id() != null && !p.id().isBlank()) {
+                    appendXmlTag(xml, "g:item_group_id", p.id());
+                }
+                appendXmlTag(xml, "g:title", itemTitle);
+                appendXmlTag(xml, "g:description", plainDesc);
+                appendXmlTag(xml, "g:link", productUrl);
+                appendXmlTag(xml, "g:image_link", primaryImage);
+                for (int i = 1; i < images.size() && i <= 10; i++) {
+                    appendXmlTag(xml, "g:additional_image_link", images.get(i));
+                }
+                appendXmlTag(xml, "g:availability", availability);
+                if (mrp != null && mrp > rate) {
+                    appendXmlTag(xml, "g:price", formatInr(mrp));
+                    appendXmlTag(xml, "g:sale_price", formatInr(rate));
+                } else {
+                    appendXmlTag(xml, "g:price", formatInr(rate));
+                }
+                appendXmlTag(xml, "g:brand", brand);
+                appendXmlTag(xml, "g:condition", "new");
+                appendXmlTag(xml, "g:identifier_exists", "no");
+                if (v.sku() != null && !v.sku().isBlank()) {
+                    appendXmlTag(xml, "g:mpn", v.sku().trim());
+                }
+                if (!label.isBlank()) {
+                    appendXmlTag(xml, "g:size", label);
+                }
+                if (v.productWeight() != null && v.productWeight() > 0) {
+                    String wtUnit = (v.productWeightUnit() != null && !v.productWeightUnit().isBlank())
+                            ? v.productWeightUnit().trim()
+                            : "g";
+                    appendXmlTag(xml, "g:shipping_weight", String.format(Locale.ROOT, "%.0f %s", v.productWeight(), wtUnit));
+                }
+                xml.append("    </item>\n");
+            }
+        }
+
+        xml.append("  </channel>\n");
+        xml.append("</rss>\n");
+
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.maxAge(Duration.ofMinutes(5)))
+                .contentType(MediaType.APPLICATION_XML)
+                .body(xml.toString());
+    }
+
+    private static void appendXmlTag(StringBuilder xml, String tag, String value) {
+        if (value == null) return;
+        xml.append("      <").append(tag).append('>')
+                .append(escapeXml(value))
+                .append("</").append(tag).append(">\n");
+    }
+
+    private static String escapeXml(String input) {
+        if (input == null) return "";
+        String cleaned = input.replaceAll("[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]", "");
+        return cleaned
+                .replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+                .replace("\"", "&quot;")
+                .replace("'", "&apos;");
+    }
+
+    private static String stripHtml(String html) {
+        if (html == null || html.isBlank()) return "";
+        return html
+                .replaceAll("(?is)<style[^>]*>.*?</style>", " ")
+                .replaceAll("(?is)<script[^>]*>.*?</script>", " ")
+                .replaceAll("<[^>]+>", " ")
+                .replace("&nbsp;", " ")
+                .replace("&amp;", "&")
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replaceAll("\\s+", " ")
+                .trim();
+    }
+
+    private static String formatInr(double amount) {
+        return String.format(Locale.ROOT, "%.2f INR", amount);
     }
 
     private ResponseEntity<ApiResponse<PagedResponse<PublicProductResponse>>> pageResponse(
