@@ -22,13 +22,12 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
+import java.util.*;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Real-time catalog sync to Google Merchant Center via Merchant API v1.
@@ -63,6 +62,8 @@ public class GoogleMerchantSyncService {
     private final HttpClient httpClient;
 
     private volatile GoogleCredentials cachedCredentials;
+    private final AtomicBoolean fullSyncRunning = new AtomicBoolean(false);
+    private volatile Map<String, Object> lastFullSyncSummary = Map.of("status", "IDLE");
 
     public GoogleMerchantSyncService(
             ProductRepository productRepository,
@@ -98,7 +99,7 @@ public class GoogleMerchantSyncService {
         });
     }
 
-    /** Synchronously pushes all active public products to Google Merchant Center. */
+    /** Triggers a background parallel sync of all products and returns immediately so HTTP never times out. */
     public Map<String, Object> syncAllActiveProducts() {
         Map<String, Object> summary = new LinkedHashMap<>();
         summary.put("accountId", accountId);
@@ -113,38 +114,67 @@ public class GoogleMerchantSyncService {
             summary.put("message", "Could not obtain Google OAuth access token from Application Default Credentials.");
             return summary;
         }
-
-        int synced = 0;
-        int deleted = 0;
-        int failed = 0;
-        String lastError = null;
-        int pageNum = 0;
-        while (pageNum < 20) {
-            Page<Product> page = productRepository.findAll(PageRequest.of(pageNum, 250));
-            for (Product p : page.getContent()) {
-                try {
-                    int[] res = syncSingleProduct(p, token);
-                    synced += res[0];
-                    deleted += res[1];
-                    failed += res[2];
-                } catch (Exception ex) {
-                    failed++;
-                    lastError = ex.getMessage();
-                    log.warn("[MERCHANT-SYNC] Error syncing product {}: {}", p.getId(), ex.getMessage());
-                }
-            }
-            if (page.isLast() || page.getContent().isEmpty()) break;
-            pageNum++;
+        if (!fullSyncRunning.compareAndSet(false, true)) {
+            Map<String, Object> running = new LinkedHashMap<>(lastFullSyncSummary);
+            running.put("status", "IN_PROGRESS");
+            return running;
         }
 
-        summary.put("status", failed == 0 ? "SUCCESS" : (synced > 0 ? "PARTIAL" : "FAILED"));
-        summary.put("syncedVariants", synced);
-        summary.put("deletedVariants", deleted);
-        summary.put("failedVariants", failed);
-        if (lastError != null) {
-            summary.put("lastError", lastError);
-        }
+        CompletableFuture.runAsync(() -> runFullSyncParallel(token));
+
+        summary.put("status", "STARTED");
+        summary.put("message", "Full Google Merchant sync started in background. Products will appear in Merchant Center within 1-2 minutes.");
         return summary;
+    }
+
+    private void runFullSyncParallel(String initialToken) {
+        ExecutorService pool = Executors.newFixedThreadPool(16);
+        AtomicInteger synced = new AtomicInteger(0);
+        AtomicInteger deleted = new AtomicInteger(0);
+        AtomicInteger failed = new AtomicInteger(0);
+        final String[] lastError = {null};
+        try {
+            List<Product> allProducts = new ArrayList<>();
+            int pageNum = 0;
+            while (pageNum < 20) {
+                Page<Product> page = productRepository.findAll(PageRequest.of(pageNum, 250));
+                allProducts.addAll(page.getContent());
+                if (page.isLast() || page.getContent().isEmpty()) break;
+                pageNum++;
+            }
+
+            List<CompletableFuture<Void>> futures = new ArrayList<>(allProducts.size());
+            for (Product p : allProducts) {
+                futures.add(CompletableFuture.runAsync(() -> {
+                    try {
+                        String tok = resolveAccessToken();
+                        int[] res = syncSingleProduct(p, tok != null ? tok : initialToken);
+                        synced.addAndGet(res[0]);
+                        deleted.addAndGet(res[1]);
+                        failed.addAndGet(res[2]);
+                    } catch (Exception ex) {
+                        failed.incrementAndGet();
+                        lastError[0] = ex.getMessage();
+                        log.warn("[MERCHANT-SYNC] Error syncing product {}: {}", p.getId(), ex.getMessage());
+                    }
+                }, pool));
+            }
+            CompletableFuture.allOf(futures.toArray(new CompletableFuture[0])).join();
+
+            Map<String, Object> done = new LinkedHashMap<>();
+            done.put("accountId", accountId);
+            done.put("dataSourceId", dataSourceId);
+            done.put("status", failed.get() == 0 ? "SUCCESS" : (synced.get() > 0 ? "PARTIAL" : "FAILED"));
+            done.put("syncedVariants", synced.get());
+            done.put("deletedVariants", deleted.get());
+            done.put("failedVariants", failed.get());
+            if (lastError[0] != null) done.put("lastError", lastError[0]);
+            lastFullSyncSummary = done;
+            log.info("[MERCHANT-SYNC] Full background sync finished: {}", done);
+        } finally {
+            pool.shutdown();
+            fullSyncRunning.set(false);
+        }
     }
 
     private int[] syncSingleProduct(Product product, String token) throws Exception {
@@ -233,9 +263,6 @@ public class GoogleMerchantSyncService {
             }
             if (hasMultipleVariants && p.id() != null && !p.id().isBlank()) {
                 attrs.put("itemGroupId", p.id());
-            }
-            if (!label.isBlank()) {
-                attrs.put("sizes", List.of(label));
             }
             double rate = v.displayRate();
             Double mrp = v.printedMrp();
