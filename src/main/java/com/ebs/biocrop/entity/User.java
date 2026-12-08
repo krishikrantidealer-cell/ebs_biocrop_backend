@@ -30,6 +30,7 @@ public class User {
     private String firstName;
     private String lastName;
     private String shopName;
+    private String brandName;
     private String shopImage;
     /** Stable, system-assigned readable code used as the seller prefix in product SKUs. */
     private String sellerCode;
@@ -179,6 +180,8 @@ public class User {
 
     public String getShopName() { return shopName; }
     public void setShopName(String shopName) { this.shopName = shopName; }
+    public String getBrandName() { return brandName; }
+    public void setBrandName(String brandName) { this.brandName = brandName; }
     public String getSellerCode() { return sellerCode; }
     public void setSellerCode(String sellerCode) { this.sellerCode = sellerCode; }
     public Long getProductCodeSequence() { return productCodeSequence; }

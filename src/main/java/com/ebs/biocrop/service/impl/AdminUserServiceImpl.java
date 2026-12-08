@@ -133,6 +133,7 @@ public class AdminUserServiceImpl implements AdminUserService {
         }
         if (role == UserRole.ROLE_SELLER) {
             user.setShopName(request.getShopName());
+            user.setBrandName(request.getBrandName());
             user.setShopImage(request.getShopImage());
             user.setGstNumber(request.getGstNumber());
             user.setPanNumber(request.getPanNumber());
@@ -213,10 +214,12 @@ public class AdminUserServiceImpl implements AdminUserService {
             user.setPasswordHash(encodePassword(request.getPassword()));
         }
         String priorShopName = user.getShopName();
+        String priorBrandName = user.getBrandName();
         String priorPricingModel = user.getPricingModel();
         Double priorCommission = user.getCommissionPercentage();
         if (user.getRole() == UserRole.ROLE_SELLER) {
             if (replace || request.getShopName() != null) user.setShopName(request.getShopName());
+            if (replace || request.getBrandName() != null) user.setBrandName(request.getBrandName());
             if (replace || request.getShopImage() != null) user.setShopImage(request.getShopImage());
             if (replace || request.getGstNumber() != null) user.setGstNumber(request.getGstNumber());
             if (replace || request.getPanNumber() != null) user.setPanNumber(request.getPanNumber());
@@ -262,6 +265,9 @@ public class AdminUserServiceImpl implements AdminUserService {
                         "products");
                 redisCache.invalidateRegion("public-products");
                 redisCache.invalidateRegion("public-collections");
+                redisCache.invalidateRegion("public-brands");
+            } else if (finalUser.getRole() == UserRole.ROLE_SELLER && !Objects.equals(priorBrandName, finalUser.getBrandName())) {
+                redisCache.invalidateRegion("public-brands");
             }
             syncSellerProductsPricingIfChanged(finalUser, priorPricingModel, priorCommission);
             return AdminUserResponse.from(finalUser);

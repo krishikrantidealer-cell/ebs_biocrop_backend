@@ -72,9 +72,16 @@ public class ProductController {
                 typeFactory.constructMapType(Map.class, String.class, Object.class));
         List<Map<String, Object>> brands = redisCache.getOrLoad("public-brands", "all", listType,
                 Duration.ofSeconds(60), () -> userRepository.findActiveByRole(UserRole.ROLE_SELLER).stream()
-                        .filter(u -> u.getShopName() != null && !u.getShopName().isBlank())
                         .map(u -> {
-                            String name = u.getShopName().trim();
+                            String brand = u.getBrandName() != null && !u.getBrandName().isBlank()
+                                    ? u.getBrandName().trim()
+                                    : (u.getShopName() != null ? u.getShopName().trim() : "");
+                            return new java.util.AbstractMap.SimpleEntry<>(u, brand);
+                        })
+                        .filter(entry -> !entry.getValue().isBlank())
+                        .map(entry -> {
+                            var u = entry.getKey();
+                            String name = entry.getValue();
                             String lower = name.toLowerCase();
                             boolean isOurBrand = lower.contains("ebs") || lower.contains("essential bio");
                             String logo = u.getShopImage() != null ? u.getShopImage().trim() : "";

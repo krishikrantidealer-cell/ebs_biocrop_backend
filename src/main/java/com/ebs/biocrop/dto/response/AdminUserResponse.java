@@ -21,7 +21,7 @@ public record AdminUserResponse(String id, String phoneNumber, String email, Str
         Integer monthlyTarget, String preferredLanguage,
         Long productCodeSequence, Long orderNumberSequence, Integer whatsappSequence,
         Map<String, Object> bankDetails, Map<String, Object> settlementTerms,
-        String pricingModel, Double commissionPercentage, Integer version) {
+        String pricingModel, Double commissionPercentage, String brandName, Integer version) {
     /** Source-compatible constructor for callers that build a response fixture. */
     public AdminUserResponse(String id, String phoneNumber, String email, String firstName, String lastName,
             String shopName, String role, Address address, Boolean isVerified, Boolean isProfileComplete,
@@ -34,7 +34,7 @@ public record AdminUserResponse(String id, String phoneNumber, String email, Str
                 isProfileComplete, gstNumber, panNumber, licenceNo, null, null, null, null, null, null,
                 shippingAddresses, warehouseAddresses, isBlocked, isDeleted, createdAt, updatedAt, status, notes,
                 notesHistory, monthlyTarget, preferredLanguage, productCodeSequence, orderNumberSequence,
-                null, null, null, null, null, null);
+                null, null, null, null, null, null, null);
     }
 
     public static AdminUserResponse from(User u) {
@@ -64,6 +64,7 @@ public record AdminUserResponse(String id, String phoneNumber, String email, Str
                 seller ? u.getSettlementTerms() : null,
                 seller ? (u.getPricingModel() == null ? "MARKETPLACE" : u.getPricingModel()) : null,
                 seller ? (u.getCommissionPercentage() == null ? 0.0 : u.getCommissionPercentage()) : null,
+                seller ? u.getBrandName() : null,
                 u.getVersion());
     }
 }

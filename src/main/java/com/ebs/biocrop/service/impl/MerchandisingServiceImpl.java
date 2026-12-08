@@ -1000,10 +1000,12 @@ public class MerchandisingServiceImpl implements MerchandisingService {
         if (userRepository != null) {
             List<User> sellers = userRepository.findActiveByRole(UserRole.ROLE_SELLER);
             for (User u : sellers) {
-                if (u.getShopName() == null || u.getShopName().isBlank()) continue;
+                String rawName = (u.getBrandName() != null && !u.getBrandName().isBlank())
+                        ? u.getBrandName().trim()
+                        : (u.getShopName() != null ? u.getShopName().trim() : "");
+                if (rawName.isEmpty()) continue;
                 String logo = u.getShopImage() != null ? u.getShopImage().trim() : "";
                 if (logo.isEmpty()) continue;
-                String rawName = u.getShopName().trim();
                 String slug = canonicalBrandSlug(rawName);
                 if (!seenSlugs.add(slug)) continue;
                 Map<String, Object> rec = new LinkedHashMap<>();

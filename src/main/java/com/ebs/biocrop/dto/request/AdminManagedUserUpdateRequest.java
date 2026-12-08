@@ -16,6 +16,7 @@ public class AdminManagedUserUpdateRequest {
     @Size(max = 50) private String firstName;
     @Size(max = 50) private String lastName;
     @Size(max = 120) private String shopName;
+    @Size(max = 120) private String brandName;
     @Size(max = 2048) private String shopImage;
     @Valid private Address address;
     @Valid private List<Address> shippingAddresses;
@@ -46,6 +47,8 @@ public class AdminManagedUserUpdateRequest {
     public void setLastName(String value) { lastName = trim(value); }
     public String getShopName() { return shopName; }
     public void setShopName(String value) { shopName = trim(value); }
+    public String getBrandName() { return brandName; }
+    public void setBrandName(String value) { brandName = trim(value); }
     public String getShopImage() { return shopImage; }
     public void setShopImage(String value) { shopImage = trim(value); }
     public Address getAddress() { return address; }
