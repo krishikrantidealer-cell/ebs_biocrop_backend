@@ -69,6 +69,8 @@ public class AdminProductServiceImpl implements AdminProductService {
     private final WebSocketService webSocketService;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ebs.biocrop.service.FastrrCatalogSyncService fastrrCatalogSyncService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private GoogleMerchantSyncService googleMerchantSyncService;
 
     public AdminProductServiceImpl(
             ProductRepository products,
@@ -1158,6 +1160,9 @@ public class AdminProductServiceImpl implements AdminProductService {
         runAfterCommit(() -> webSocketService.broadcast("products:update", saved));
         if (fastrrCatalogSyncService != null) {
             fastrrCatalogSyncService.syncProductAsync(saved);
+        }
+        if (googleMerchantSyncService != null) {
+            googleMerchantSyncService.syncProductAsync(saved);
         }
         return saved;
     }

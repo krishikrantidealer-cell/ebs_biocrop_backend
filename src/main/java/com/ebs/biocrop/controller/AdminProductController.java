@@ -70,6 +70,9 @@ public class AdminProductController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ebs.biocrop.websocket.WebSocketService webSocketService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ebs.biocrop.service.impl.GoogleMerchantSyncService googleMerchantSyncService;
+
     @org.springframework.beans.factory.annotation.Autowired
     public AdminProductController(AdminProductService products, RateLimitGuard rateLimitGuard,
                                   SellerShopNameLookup sellerNames,
@@ -421,6 +424,16 @@ public class AdminProductController {
             String categoryId,
             String collectionKey
     ) {}
+
+    @PostMapping("/merchant-sync")
+    @PreAuthorize("@permissionGuard.has(authentication, 'CATALOG_MANAGE')")
+    @Operation(summary = "Sync all active products to Google Merchant Center via Merchant API")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> syncGoogleMerchantCatalog() {
+        if (googleMerchantSyncService == null) {
+            return ResponseEntity.ok(ApiResponse.ok("Google Merchant sync service is not active", Map.of("status", "UNAVAILABLE")));
+        }
+        return ResponseEntity.ok(ApiResponse.ok("Google Merchant sync completed", googleMerchantSyncService.syncAllActiveProducts()));
+    }
 
     @PutMapping("/reorder")
     @PreAuthorize("@permissionGuard.has(authentication, 'CATALOG_MANAGE')")
