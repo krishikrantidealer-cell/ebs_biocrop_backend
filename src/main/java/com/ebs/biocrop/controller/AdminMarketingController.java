@@ -188,6 +188,23 @@ public class AdminMarketingController {
         return ResponseEntity.ok(ApiResponse.ok("Landing pages loaded", analyticsService.getLandingPages(fromDate, toDate, channel)));
     }
 
+    @GetMapping("/orders")
+    @PreAuthorize("hasRole('ADMIN') or @permissionGuard.hasAny(authentication, 'MARKETING_VIEW', 'ORDERS_VIEW')")
+    @Operation(summary = "List orders with marketing attribution summary")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> getAttributedOrders(
+            @RequestParam(required = false) String from,
+            @RequestParam(required = false) String to,
+            @RequestParam(required = false) String channel,
+            @RequestParam(required = false) String campaign,
+            @RequestParam(required = false) String q,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "25") int size) {
+        LocalDate toDate = parseDate(to, LocalDate.now(AttributionEnrichmentService.IST_ZONE));
+        LocalDate fromDate = parseDate(from, toDate.minusDays(29));
+        return ResponseEntity.ok(ApiResponse.ok("Attributed orders loaded",
+                analyticsService.getAttributedOrders(fromDate, toDate, channel, campaign, q, page, size)));
+    }
+
     @GetMapping("/orders/{orderId}/attribution")
     @PreAuthorize("hasRole('ADMIN') or @permissionGuard.hasAny(authentication, 'MARKETING_VIEW', 'ORDERS_VIEW')")
     @Operation(summary = "Get full First-Touch & Last-Touch attribution for an order")

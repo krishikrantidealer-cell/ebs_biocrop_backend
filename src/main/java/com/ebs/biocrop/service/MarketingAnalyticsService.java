@@ -247,10 +247,163 @@ public class MarketingAnalyticsService {
         return out;
     }
 
+    public Map<String, Object> getAttributedOrders(
+            LocalDate fromDate,
+            LocalDate toDate,
+            String channelFilter,
+            String campaignFilter,
+            String query,
+            int page,
+            int size) {
+        LocalDateTime fromLdt = fromDate.atStartOfDay();
+        LocalDateTime toLdt = toDate.plusDays(1).atStartOfDay();
+        List<Order> orders = findOrdersInRange(fromLdt, toLdt);
+        orders.sort((a, b) -> {
+            LocalDateTime pa = a.getPlacedAt() != null ? a.getPlacedAt() : a.getCreatedAt();
+            LocalDateTime pb = b.getPlacedAt() != null ? b.getPlacedAt() : b.getCreatedAt();
+            if (pa == null && pb == null) return 0;
+            if (pa == null) return 1;
+            if (pb == null) return -1;
+            return pb.compareTo(pa);
+        });
+
+        List<String> orderIds = new ArrayList<>(orders.size());
+        for (Order o : orders) {
+            if (o.getId() != null) orderIds.add(o.getId());
+        }
+        Map<String, OrderAttribution> attrByOrderId = new HashMap<>();
+        if (!orderIds.isEmpty()) {
+            for (OrderAttribution oa : mongoTemplate.find(
+                    Query.query(Criteria.where("orderId").in(orderIds)), OrderAttribution.class)) {
+                attrByOrderId.put(oa.getOrderId(), oa);
+            }
+        }
+
+        String qLower = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
+        String campLower = campaignFilter == null ? "" : campaignFilter.trim().toLowerCase(Locale.ROOT);
+        List<Map<String, Object>> matched = new ArrayList<>();
+
+        for (Order o : orders) {
+            OrderAttribution oa = attrByOrderId.get(o.getId());
+            AttributionSummary sum = o.getAttributionSummary();
+
+            String channel = oa != null ? nonEmpty(oa.getChannel(), "Unattributed")
+                    : (sum != null ? nonEmpty(sum.getChannel(), "Unattributed") : "Unattributed");
+            if (!matchesChannel(channel, channelFilter)) continue;
+
+            String firstTouchChannel = oa != null && oa.getFirstTouch() != null
+                    ? nonEmpty(oa.getFirstTouch().getChannel(), channel)
+                    : (sum != null ? nonEmpty(sum.getFirstTouchChannel(), channel) : channel);
+            String lastTouchChannel = oa != null && oa.getLastTouch() != null
+                    ? nonEmpty(oa.getLastTouch().getChannel(), channel)
+                    : channel;
+
+            TouchPoint lt = oa != null ? oa.getLastTouch() : null;
+            TouchPoint ft = oa != null ? oa.getFirstTouch() : null;
+            String utmCampaign = lt != null && lt.getUtmCampaign() != null && !lt.getUtmCampaign().isBlank()
+                    ? lt.getUtmCampaign()
+                    : (ft != null && ft.getUtmCampaign() != null && !ft.getUtmCampaign().isBlank()
+                            ? ft.getUtmCampaign()
+                            : (sum != null ? nonEmpty(sum.getUtmCampaign(), "") : ""));
+            String utmSource = lt != null && lt.getUtmSource() != null && !lt.getUtmSource().isBlank()
+                    ? lt.getUtmSource()
+                    : (sum != null ? nonEmpty(sum.getUtmSource(), "") : "");
+
+            if (!campLower.isEmpty() && !utmCampaign.toLowerCase(Locale.ROOT).contains(campLower)) {
+                continue;
+            }
+
+            String customerName = o.getCustomerSnapshot() != null ? nonEmpty(o.getCustomerSnapshot().getName(), "Customer") : "Customer";
+            String orderNumber = nonEmpty(o.getOrderNumber(), o.getId());
+            String state = oa != null && oa.getState() != null && !oa.getState().isBlank()
+                    ? oa.getState()
+                    : (o.getShippingAddress() != null ? nonEmpty(o.getShippingAddress().getState(), "") : "");
+            String pincode = oa != null && oa.getPincode() != null && !oa.getPincode().isBlank()
+                    ? oa.getPincode()
+                    : (o.getShippingAddress() != null ? nonEmpty(o.getShippingAddress().getPincode(), "") : "");
+
+            if (!qLower.isEmpty()) {
+                String hay = (orderNumber + " " + customerName + " " + channel + " "
+                        + utmCampaign + " " + utmSource + " " + state + " " + pincode)
+                        .toLowerCase(Locale.ROOT);
+                if (!hay.contains(qLower)) continue;
+            }
+
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("orderId", o.getId());
+            row.put("orderNumber", orderNumber);
+            row.put("customerName", customerName);
+            row.put("placedAt", o.getPlacedAt() != null ? o.getPlacedAt().toString() : (o.getCreatedAt() != null ? o.getCreatedAt().toString() : null));
+            row.put("orderValue", round2(orderTotal(o)));
+            row.put("orderStatus", nonEmpty(o.getOverallStatus(), "UNKNOWN"));
+            row.put("paymentStatus", o.getPayment() != null ? nonEmpty(o.getPayment().getStatus(), "UNKNOWN") : "UNKNOWN");
+            row.put("paid", isPaid(o));
+            row.put("channel", channel);
+            row.put("firstTouchChannel", firstTouchChannel);
+            row.put("lastTouchChannel", lastTouchChannel);
+            row.put("utmCampaign", utmCampaign);
+            row.put("utmSource", utmSource);
+            row.put("deviceType", oa != null ? nonEmpty(oa.getDeviceType(), "") : "");
+            row.put("inAppBrowser", oa != null ? nonEmpty(oa.getInAppBrowser(), "") : "");
+            row.put("daysToConvert", oa != null && oa.getDaysToConvert() != null
+                    ? oa.getDaysToConvert()
+                    : (sum != null && sum.getDaysToConvert() != null ? sum.getDaysToConvert() : 0));
+            row.put("state", state);
+            row.put("pincode", pincode);
+            matched.add(row);
+        }
+
+        int safeSize = Math.max(1, Math.min(100, size));
+        int safePage = Math.max(0, page);
+        int total = matched.size();
+        int fromIdx = Math.min(safePage * safeSize, total);
+        int toIdx = Math.min(fromIdx + safeSize, total);
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("items", matched.subList(fromIdx, toIdx));
+        out.put("total", total);
+        out.put("page", safePage);
+        out.put("size", safeSize);
+        return out;
+    }
+
     public Map<String, Object> getOrderAttribution(String orderId, boolean includeIp) {
         OrderAttribution oa = orderAttributionRepository.findByOrderId(orderId).orElse(null);
-        if (oa == null) return Map.of();
-        return toAttributionDto(oa, includeIp);
+        Order order = mongoTemplate.findById(orderId, Order.class);
+        if (oa == null && order == null) return Map.of();
+
+        Map<String, Object> dto = oa != null ? new LinkedHashMap<>(toAttributionDto(oa, includeIp)) : new LinkedHashMap<>();
+        if (order != null) {
+            dto.putIfAbsent("orderId", order.getId());
+            dto.putIfAbsent("orderNumber", order.getOrderNumber());
+            dto.put("orderStatus", nonEmpty(order.getOverallStatus(), "UNKNOWN"));
+            dto.put("paymentStatus", order.getPayment() != null ? nonEmpty(order.getPayment().getStatus(), "UNKNOWN") : "UNKNOWN");
+            dto.put("orderValue", round2(orderTotal(order)));
+            dto.put("customerName", order.getCustomerSnapshot() != null ? nonEmpty(order.getCustomerSnapshot().getName(), "Customer") : "Customer");
+            dto.put("placedAt", order.getPlacedAt() != null ? order.getPlacedAt().toString() : null);
+            if ((dto.get("state") == null || String.valueOf(dto.get("state")).isBlank()) && order.getShippingAddress() != null) {
+                dto.put("state", order.getShippingAddress().getState());
+            }
+            if ((dto.get("pincode") == null || String.valueOf(dto.get("pincode")).isBlank()) && order.getShippingAddress() != null) {
+                dto.put("pincode", order.getShippingAddress().getPincode());
+            }
+            if (oa == null && order.getAttributionSummary() != null) {
+                AttributionSummary sum = order.getAttributionSummary();
+                dto.put("channel", nonEmpty(sum.getChannel(), "Unattributed"));
+                dto.put("daysToConvert", sum.getDaysToConvert());
+                Map<String, Object> fallbackFt = new LinkedHashMap<>();
+                fallbackFt.put("channel", sum.getFirstTouchChannel());
+                dto.put("firstTouch", fallbackFt);
+                Map<String, Object> fallbackLt = new LinkedHashMap<>();
+                fallbackLt.put("channel", sum.getChannel());
+                fallbackLt.put("utmSource", sum.getUtmSource());
+                fallbackLt.put("utmMedium", sum.getUtmMedium());
+                fallbackLt.put("utmCampaign", sum.getUtmCampaign());
+                fallbackLt.put("utmId", sum.getUtmId());
+                dto.put("lastTouch", fallbackLt);
+            }
+        }
+        return dto;
     }
 
     public Map<String, Object> getLeadAttribution(String leadType, String leadId, boolean includeIp) {
