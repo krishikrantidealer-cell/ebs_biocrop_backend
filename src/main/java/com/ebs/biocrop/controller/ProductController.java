@@ -209,7 +209,7 @@ public class ProductController {
                     : ((p.sellerName() != null && !p.sellerName().isBlank())
                             ? p.sellerName().trim()
                             : "EBS Krishi Dukaan");
-            String productUrl = "https://ebskrishidukaan.com/#/product/" + p.id();
+            String productUrl = "https://ebskrishidukaan.com/product/" + p.id();
             boolean hasMultipleVariants = p.variants().size() > 1;
 
             for (PublicProductResponse.PublicVariant v : p.variants()) {
