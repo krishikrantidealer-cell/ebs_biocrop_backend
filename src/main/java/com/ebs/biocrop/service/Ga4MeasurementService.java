@@ -77,11 +77,13 @@ public class Ga4MeasurementService {
             return;
         }
 
-        String clientId = (attr.getSessionId() != null && !attr.getSessionId().isBlank())
-                ? attr.getSessionId()
-                : (order.getCustomerId() != null && !order.getCustomerId().isBlank()
-                        ? order.getCustomerId()
-                        : eventId);
+        String clientId = (attr.getGaClientId() != null && !attr.getGaClientId().isBlank())
+                ? attr.getGaClientId().trim()
+                : ((attr.getSessionId() != null && !attr.getSessionId().isBlank())
+                        ? attr.getSessionId()
+                        : (order.getCustomerId() != null && !order.getCustomerId().isBlank()
+                                ? order.getCustomerId()
+                                : eventId));
 
         double value = order.getFinancialSummary() != null && order.getFinancialSummary().getCurrentOrderTotal() != null
                 ? order.getFinancialSummary().getCurrentOrderTotal().doubleValue()

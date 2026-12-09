@@ -79,6 +79,31 @@ public class MetaCapiService {
                 ? order.getFinancialSummary().getCurrentOrderTotal().doubleValue()
                 : 0.0;
 
+        List<String> contentIds = new ArrayList<>();
+        int numItems = 0;
+        if (order.getItems() != null) {
+            for (var item : order.getItems()) {
+                numItems += item.getQuantity() != null ? item.getQuantity() : 1;
+                String sku = item.getVariantSnapshot() != null ? item.getVariantSnapshot().getSku() : null;
+                String cid = (sku != null && !sku.isBlank()) ? sku.trim() : item.getProductId();
+                if (cid != null && !cid.isBlank() && !contentIds.contains(cid)) {
+                    contentIds.add(cid);
+                }
+            }
+        }
+
+        Map<String, Object> customData = new LinkedHashMap<>();
+        customData.put("currency", "INR");
+        customData.put("value", value);
+        customData.put("order_id", order.getOrderNumber() != null ? order.getOrderNumber() : order.getId());
+        if (!contentIds.isEmpty()) {
+            customData.put("content_ids", contentIds);
+            customData.put("content_type", "product");
+        }
+        if (numItems > 0) {
+            customData.put("num_items", numItems);
+        }
+
         Map<String, Object> event = new LinkedHashMap<>();
         event.put("event_name", "Purchase");
         event.put("event_time", Instant.now().getEpochSecond());
@@ -88,11 +113,7 @@ public class MetaCapiService {
             event.put("event_source_url", attr.getLastTouch().getLandingPageUrl());
         }
         event.put("user_data", userData);
-        event.put("custom_data", Map.of(
-                "currency", "INR",
-                "value", value,
-                "order_id", order.getOrderNumber() != null ? order.getOrderNumber() : order.getId()
-        ));
+        event.put("custom_data", customData);
 
         dispatch(logEntry, event);
     }

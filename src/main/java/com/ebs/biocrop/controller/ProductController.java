@@ -154,6 +154,48 @@ public class ProductController {
                 () -> productCatalog.search(q, resolvedPage, resolvedSize), "Products retrieved successfully");
     }
 
+    @GetMapping(value = "/sitemap.xml", produces = MediaType.APPLICATION_XML_VALUE)
+    @Operation(summary = "Dynamic XML Sitemap for Google Search Console")
+    public ResponseEntity<String> getSitemapXml() {
+        List<PublicProductResponse> allProducts = new ArrayList<>();
+        int pageNum = 0;
+        while (pageNum < 20) {
+            Page<Product> page = productCatalog.listPublic(pageNum, 500);
+            PagedResponse<PublicProductResponse> mapped = mapPage(page);
+            if (mapped.content() != null) {
+                allProducts.addAll(mapped.content());
+            }
+            if (mapped.last() || mapped.content() == null || mapped.content().isEmpty()) {
+                break;
+            }
+            pageNum++;
+        }
+
+        StringBuilder xml = new StringBuilder(32768);
+        xml.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+        xml.append("<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n");
+        appendSitemapUrl(xml, "https://ebskrishidukaan.com/", "daily", "1.0");
+        appendSitemapUrl(xml, "https://ebskrishidukaan.com/be-a-partner", "weekly", "0.7");
+        appendSitemapUrl(xml, "https://ebskrishidukaan.com/bulk-enquiry", "weekly", "0.7");
+        appendSitemapUrl(xml, "https://ebskrishidukaan.com/sell-with-us", "weekly", "0.7");
+        for (PublicProductResponse p : allProducts) {
+            if (p.id() == null || p.id().isBlank()) continue;
+            appendSitemapUrl(xml, "https://ebskrishidukaan.com/product/" + escapeXml(p.id()), "daily", "0.9");
+        }
+        xml.append("</urlset>\n");
+        return ResponseEntity.ok()
+                .contentType(MediaType.APPLICATION_XML)
+                .body(xml.toString());
+    }
+
+    private void appendSitemapUrl(StringBuilder xml, String loc, String freq, String priority) {
+        xml.append("  <url>\n");
+        xml.append("    <loc>").append(loc).append("</loc>\n");
+        xml.append("    <changefreq>").append(freq).append("</changefreq>\n");
+        xml.append("    <priority>").append(priority).append("</priority>\n");
+        xml.append("  </url>\n");
+    }
+
     @GetMapping(value = "/merchant-feed.xml", produces = MediaType.APPLICATION_XML_VALUE)
     @Operation(summary = "Google Merchant Center RSS 2.0 XML product feed")
     public ResponseEntity<String> getGoogleMerchantFeed() {
