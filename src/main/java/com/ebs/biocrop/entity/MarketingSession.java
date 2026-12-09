@@ -19,6 +19,7 @@ public class MarketingSession {
     private String deviceType;
     private String inAppBrowser;
     private Instant visitedAt = Instant.now();
+    private Instant lastSeenAt = Instant.now();
     private Instant expiresAt;
 
     public String getId() { return id; }
@@ -56,6 +57,9 @@ public class MarketingSession {
 
     public Instant getVisitedAt() { return visitedAt; }
     public void setVisitedAt(Instant visitedAt) { this.visitedAt = visitedAt; }
+
+    public Instant getLastSeenAt() { return lastSeenAt; }
+    public void setLastSeenAt(Instant lastSeenAt) { this.lastSeenAt = lastSeenAt; }
 
     public Instant getExpiresAt() { return expiresAt; }
     public void setExpiresAt(Instant expiresAt) { this.expiresAt = expiresAt; }

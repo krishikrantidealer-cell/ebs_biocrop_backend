@@ -5,6 +5,7 @@ import com.ebs.biocrop.entity.ChannelClassificationRule;
 import com.ebs.biocrop.entity.MarketingAuditLog;
 import com.ebs.biocrop.repository.ChannelClassificationRuleRepository;
 import com.ebs.biocrop.repository.MarketingAuditLogRepository;
+import com.ebs.biocrop.repository.MarketingSessionRepository;
 import com.ebs.biocrop.security.user.CustomUserDetails;
 import com.ebs.biocrop.service.AttributionEnrichmentService;
 import com.ebs.biocrop.service.MarketingAnalyticsService;
@@ -21,7 +22,9 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 
@@ -35,16 +38,31 @@ public class AdminMarketingController {
     private final MarketingExportService exportService;
     private final ChannelClassificationRuleRepository ruleRepository;
     private final MarketingAuditLogRepository auditLogRepository;
+    private final MarketingSessionRepository sessionRepository;
 
     public AdminMarketingController(
             MarketingAnalyticsService analyticsService,
             MarketingExportService exportService,
             ChannelClassificationRuleRepository ruleRepository,
-            MarketingAuditLogRepository auditLogRepository) {
+            MarketingAuditLogRepository auditLogRepository,
+            MarketingSessionRepository sessionRepository) {
         this.analyticsService = analyticsService;
         this.exportService = exportService;
         this.ruleRepository = ruleRepository;
         this.auditLogRepository = auditLogRepository;
+        this.sessionRepository = sessionRepository;
+    }
+
+    @GetMapping("/live-visitors")
+    @PreAuthorize("hasRole('ADMIN') or @permissionGuard.has(authentication, 'MARKETING_VIEW')")
+    @Operation(summary = "Get count of live website visitors active in the last 5 minutes")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> getLiveVisitors() {
+        Instant cutoff = Instant.now().minus(5, ChronoUnit.MINUTES);
+        long liveVisitors = sessionRepository.countByLastSeenAtAfter(cutoff);
+        return ResponseEntity.ok(ApiResponse.ok("Live visitors loaded", Map.of(
+                "liveVisitors", liveVisitors,
+                "windowMinutes", 5
+        )));
     }
 
     @GetMapping("/overview")

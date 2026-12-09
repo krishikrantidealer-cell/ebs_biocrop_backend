@@ -74,10 +74,47 @@ public class TrackingController {
         if (sessionId.isEmpty()) {
             return ResponseEntity.ok(ApiResponse.ok("Ignored empty session", Map.of()));
         }
-        if (sessionRepository.findBySessionId(sessionId).isPresent()) {
+        Instant now = Instant.now();
+        var existingOpt = sessionRepository.findBySessionId(sessionId);
+        if (existingOpt.isPresent()) {
+            MarketingSession existing = existingOpt.get();
+            existing.setLastSeenAt(now);
+            sessionRepository.save(existing);
             return ResponseEntity.ok(ApiResponse.ok("Session already logged", Map.of("sessionId", sessionId)));
         }
 
+        MarketingSession session = buildSession(sessionId, body, request, now);
+        sessionRepository.save(session);
+        return ResponseEntity.ok(ApiResponse.ok("Visit logged", Map.of("sessionId", sessionId, "channel", session.getChannel())));
+    }
+
+    @PostMapping("/heartbeat")
+    @Operation(summary = "Refresh active visitor last-seen timestamp for live user count")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> heartbeat(
+            @RequestBody Map<String, Object> body,
+            HttpServletRequest request) {
+        String ip = enrichmentService.extractClientIp(request);
+        rateLimitGuard.enforce("tracking-heartbeat", ip != null ? ip : "unknown", 300, Duration.ofMinutes(1));
+
+        String sessionId = body.get("sessionId") != null ? body.get("sessionId").toString().trim() : "";
+        if (sessionId.isEmpty()) {
+            return ResponseEntity.ok(ApiResponse.ok("Ignored empty session", Map.of()));
+        }
+
+        Instant now = Instant.now();
+        MarketingSession session = sessionRepository.findBySessionId(sessionId)
+                .orElseGet(() -> buildSession(sessionId, body, request, now));
+        session.setLastSeenAt(now);
+        sessionRepository.save(session);
+        return ResponseEntity.ok(ApiResponse.ok("Heartbeat recorded", Map.of("sessionId", sessionId)));
+    }
+
+    @SuppressWarnings("unchecked")
+    private MarketingSession buildSession(
+            String sessionId,
+            Map<String, Object> body,
+            HttpServletRequest request,
+            Instant now) {
         Map<String, Object> rawLast = body.get("lastTouch") instanceof Map
                 ? (Map<String, Object>) body.get("lastTouch")
                 : body;
@@ -97,11 +134,10 @@ public class TrackingController {
         }
         session.setDeviceType(enrichmentService.detectDeviceType(ua));
         session.setInAppBrowser(enrichmentService.detectInAppBrowser(ua));
-        session.setVisitedAt(Instant.now());
-        session.setExpiresAt(Instant.now().plus(180, ChronoUnit.DAYS));
-
-        sessionRepository.save(session);
-        return ResponseEntity.ok(ApiResponse.ok("Visit logged", Map.of("sessionId", sessionId, "channel", session.getChannel())));
+        session.setVisitedAt(now);
+        session.setLastSeenAt(now);
+        session.setExpiresAt(now.plus(180, ChronoUnit.DAYS));
+        return session;
     }
 
     @PostMapping("/click")

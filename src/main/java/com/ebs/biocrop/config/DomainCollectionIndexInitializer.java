@@ -198,6 +198,8 @@ public class DomainCollectionIndexInitializer implements ApplicationRunner {
                 new Index().on("sessionId", Sort.Direction.ASC).unique().named("uniq_mkt_session_id"));
         ensure("marketing_sessions", "idx_mkt_session_channel_date", Map.of("channel", 1, "visitedAt", -1),
                 new Index().on("channel", Sort.Direction.ASC).on("visitedAt", Sort.Direction.DESC).named("idx_mkt_session_channel_date"));
+        ensure("marketing_sessions", "idx_mkt_session_last_seen", Map.of("lastSeenAt", -1),
+                new Index().on("lastSeenAt", Sort.Direction.DESC).named("idx_mkt_session_last_seen"));
         ensure("marketing_sessions", "ttl_mkt_session_expires", Map.of("expiresAt", 1),
                 new Index().on("expiresAt", Sort.Direction.ASC).expire(0).named("ttl_mkt_session_expires"));
 
