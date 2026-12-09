@@ -370,8 +370,50 @@ public class MarketingAnalyticsService {
     }
 
     private List<LeadAttribution> findLeadsInRange(Instant fromInst, Instant toInst) {
-        return mongoTemplate.find(
+        List<LeadAttribution> all = mongoTemplate.find(
                 Query.query(Criteria.where("convertedAt").gte(fromInst).lt(toInst)), LeadAttribution.class);
+        if (all.isEmpty()) return all;
+
+        Set<String> partnerIds = new HashSet<>();
+        Set<String> bulkIds = new HashSet<>();
+        for (LeadAttribution l : all) {
+            if ("PARTNER_LEAD".equals(l.getLeadType()) && l.getLeadId() != null) {
+                partnerIds.add(l.getLeadId());
+            } else if ("BULK_ENQUIRY".equals(l.getLeadType()) && l.getLeadId() != null) {
+                bulkIds.add(l.getLeadId());
+            }
+        }
+
+        Set<String> existingPartnerIds = new HashSet<>();
+        if (!partnerIds.isEmpty()) {
+            Query pq = Query.query(Criteria.where("_id").in(partnerIds));
+            pq.fields().include("_id");
+            for (var doc : mongoTemplate.find(pq, com.ebs.biocrop.entity.PartnerLead.class)) {
+                existingPartnerIds.add(doc.getId());
+            }
+        }
+        Set<String> existingBulkIds = new HashSet<>();
+        if (!bulkIds.isEmpty()) {
+            Query bq = Query.query(Criteria.where("_id").in(bulkIds));
+            bq.fields().include("_id");
+            for (var doc : mongoTemplate.find(bq, com.ebs.biocrop.entity.BulkEnquiry.class)) {
+                existingBulkIds.add(doc.getId());
+            }
+        }
+
+        List<LeadAttribution> filtered = new ArrayList<>(all.size());
+        for (LeadAttribution l : all) {
+            if ("PARTNER_LEAD".equals(l.getLeadType()) && l.getLeadId() != null
+                    && !existingPartnerIds.contains(l.getLeadId())) {
+                continue;
+            }
+            if ("BULK_ENQUIRY".equals(l.getLeadType()) && l.getLeadId() != null
+                    && !existingBulkIds.contains(l.getLeadId())) {
+                continue;
+            }
+            filtered.add(l);
+        }
+        return filtered;
     }
 
     private static boolean isPaid(Order o) {

@@ -4,6 +4,7 @@ import com.ebs.biocrop.dto.response.ApiResponse;
 import com.ebs.biocrop.entity.BulkEnquiry;
 import com.ebs.biocrop.exception.AppException;
 import com.ebs.biocrop.repository.BulkEnquiryRepository;
+import com.ebs.biocrop.repository.LeadAttributionRepository;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.http.HttpStatus;
@@ -23,9 +24,13 @@ public class AdminBulkEnquiryController {
 
     private static final Set<String> VALID_STATUSES = Set.of("NEW", "CONTACTED", "QUOTED", "CLOSED");
     private final BulkEnquiryRepository repository;
+    private final LeadAttributionRepository leadAttributionRepository;
 
-    public AdminBulkEnquiryController(BulkEnquiryRepository repository) {
+    public AdminBulkEnquiryController(
+            BulkEnquiryRepository repository,
+            LeadAttributionRepository leadAttributionRepository) {
         this.repository = repository;
+        this.leadAttributionRepository = leadAttributionRepository;
     }
 
     @GetMapping
@@ -65,6 +70,8 @@ public class AdminBulkEnquiryController {
             throw new AppException("Bulk enquiry not found", HttpStatus.NOT_FOUND);
         }
         repository.deleteById(id);
+        leadAttributionRepository.findByLeadTypeAndLeadId("BULK_ENQUIRY", id)
+                .ifPresent(leadAttributionRepository::delete);
         return ResponseEntity.ok(ApiResponse.ok("Bulk enquiry deleted", Map.of("id", id)));
     }
 }

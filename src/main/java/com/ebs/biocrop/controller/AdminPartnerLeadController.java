@@ -3,6 +3,7 @@ package com.ebs.biocrop.controller;
 import com.ebs.biocrop.dto.response.ApiResponse;
 import com.ebs.biocrop.entity.PartnerLead;
 import com.ebs.biocrop.exception.AppException;
+import com.ebs.biocrop.repository.LeadAttributionRepository;
 import com.ebs.biocrop.repository.PartnerLeadRepository;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -23,9 +24,13 @@ public class AdminPartnerLeadController {
 
     private static final Set<String> VALID_STATUSES = Set.of("NEW", "CONTACTED", "APPROVED", "REJECTED");
     private final PartnerLeadRepository repository;
+    private final LeadAttributionRepository leadAttributionRepository;
 
-    public AdminPartnerLeadController(PartnerLeadRepository repository) {
+    public AdminPartnerLeadController(
+            PartnerLeadRepository repository,
+            LeadAttributionRepository leadAttributionRepository) {
         this.repository = repository;
+        this.leadAttributionRepository = leadAttributionRepository;
     }
 
     @GetMapping
@@ -65,6 +70,8 @@ public class AdminPartnerLeadController {
             throw new AppException("Partner lead not found", HttpStatus.NOT_FOUND);
         }
         repository.deleteById(id);
+        leadAttributionRepository.findByLeadTypeAndLeadId("PARTNER_LEAD", id)
+                .ifPresent(leadAttributionRepository::delete);
         return ResponseEntity.ok(ApiResponse.ok("Partner lead deleted", Map.of("id", id)));
     }
 }
