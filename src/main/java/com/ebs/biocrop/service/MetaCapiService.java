@@ -4,6 +4,7 @@ import com.ebs.biocrop.entity.ConversionDeliveryLog;
 import com.ebs.biocrop.entity.Order;
 import com.ebs.biocrop.entity.OrderAttribution;
 import com.ebs.biocrop.repository.ConversionDeliveryLogRepository;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -23,6 +24,7 @@ public class MetaCapiService {
 
     private static final Logger log = LoggerFactory.getLogger(MetaCapiService.class);
     private final ConversionDeliveryLogRepository deliveryLogRepository;
+    private final ObjectMapper objectMapper;
     private final RestClient restClient = RestClient.create();
 
     @Value("${app.meta.pixel-id:${META_PIXEL_ID:1618725316676589}}")
@@ -34,8 +36,11 @@ public class MetaCapiService {
     @Value("${app.meta.test-event-code:${META_TEST_EVENT_CODE:}}")
     private String testEventCode;
 
-    public MetaCapiService(ConversionDeliveryLogRepository deliveryLogRepository) {
+    public MetaCapiService(
+            ConversionDeliveryLogRepository deliveryLogRepository,
+            ObjectMapper objectMapper) {
         this.deliveryLogRepository = deliveryLogRepository;
+        this.objectMapper = objectMapper;
     }
 
     @Async
@@ -119,6 +124,10 @@ public class MetaCapiService {
     }
 
     private void dispatch(ConversionDeliveryLog entry, Map<String, Object> event) {
+        try {
+            entry.setPayloadJson(objectMapper.writeValueAsString(event));
+        } catch (Exception ignored) {}
+
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("data", List.of(event));
         if (testEventCode != null && !testEventCode.isBlank()) {
@@ -138,6 +147,7 @@ public class MetaCapiService {
             entry.setStatus("SENT");
             entry.setLastHttpStatus(200);
             entry.setSentAt(Instant.now());
+            entry.setNextRetryAt(null);
             entry.setLastError(null);
         } catch (Exception e) {
             log.warn("Meta CAPI dispatch failed for event {}: {}", entry.getEventId(), e.getMessage());
@@ -155,7 +165,46 @@ public class MetaCapiService {
         List<ConversionDeliveryLog> failed = deliveryLogRepository
                 .findByStatusAndAttemptsLessThanAndNextRetryAtBefore("FAILED", 5, Instant.now());
         for (ConversionDeliveryLog item : failed) {
-            log.info("Meta CAPI retry scheduled for event {} (attempt {})", item.getEventId(), item.getAttempts() + 1);
+            if ("META_CAPI".equalsIgnoreCase(item.getTarget())) {
+                retryLogEntry(item);
+            }
+        }
+    }
+
+    public ConversionDeliveryLog retryById(String logId) {
+        ConversionDeliveryLog entry = deliveryLogRepository.findById(logId)
+                .orElseThrow(() -> new IllegalArgumentException("Delivery log not found: " + logId));
+        if ("SENT".equalsIgnoreCase(entry.getStatus())) {
+            return entry;
+        }
+        retryLogEntry(entry);
+        return deliveryLogRepository.findById(logId).orElse(entry);
+    }
+
+    @SuppressWarnings("unchecked")
+    private void retryLogEntry(ConversionDeliveryLog entry) {
+        if (accessToken == null || accessToken.isBlank()) {
+            entry.setStatus("SKIPPED");
+            entry.setLastError("META_CAPI_ACCESS_TOKEN not configured");
+            entry.setUpdatedAt(Instant.now());
+            deliveryLogRepository.save(entry);
+            return;
+        }
+        if (entry.getPayloadJson() == null || entry.getPayloadJson().isBlank()) {
+            entry.setStatus("FAILED");
+            entry.setLastError("No stored payload available to replay");
+            entry.setUpdatedAt(Instant.now());
+            deliveryLogRepository.save(entry);
+            return;
+        }
+        try {
+            Map<String, Object> event = objectMapper.readValue(entry.getPayloadJson(), Map.class);
+            dispatch(entry, event);
+        } catch (Exception ex) {
+            entry.setStatus("FAILED");
+            entry.setLastError("Replay parse error: " + ex.getMessage());
+            entry.setUpdatedAt(Instant.now());
+            deliveryLogRepository.save(entry);
         }
     }
 

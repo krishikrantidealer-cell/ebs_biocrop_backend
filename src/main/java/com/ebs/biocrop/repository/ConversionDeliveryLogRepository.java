@@ -10,4 +10,5 @@ public interface ConversionDeliveryLogRepository extends MongoRepository<Convers
     Optional<ConversionDeliveryLog> findByTargetAndEventId(String target, String eventId);
     List<ConversionDeliveryLog> findByStatusAndAttemptsLessThanAndNextRetryAtBefore(
             String status, int maxAttempts, Instant now);
+    List<ConversionDeliveryLog> findTop100ByOrderByCreatedAtDesc();
 }

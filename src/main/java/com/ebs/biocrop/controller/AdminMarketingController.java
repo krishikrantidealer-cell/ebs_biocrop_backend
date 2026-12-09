@@ -2,14 +2,18 @@ package com.ebs.biocrop.controller;
 
 import com.ebs.biocrop.dto.response.ApiResponse;
 import com.ebs.biocrop.entity.ChannelClassificationRule;
+import com.ebs.biocrop.entity.ConversionDeliveryLog;
 import com.ebs.biocrop.entity.MarketingAuditLog;
 import com.ebs.biocrop.repository.ChannelClassificationRuleRepository;
+import com.ebs.biocrop.repository.ConversionDeliveryLogRepository;
 import com.ebs.biocrop.repository.MarketingAuditLogRepository;
 import com.ebs.biocrop.repository.MarketingSessionRepository;
 import com.ebs.biocrop.security.user.CustomUserDetails;
 import com.ebs.biocrop.service.AttributionEnrichmentService;
+import com.ebs.biocrop.service.Ga4MeasurementService;
 import com.ebs.biocrop.service.MarketingAnalyticsService;
 import com.ebs.biocrop.service.MarketingExportService;
+import com.ebs.biocrop.service.MetaCapiService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -39,18 +43,27 @@ public class AdminMarketingController {
     private final ChannelClassificationRuleRepository ruleRepository;
     private final MarketingAuditLogRepository auditLogRepository;
     private final MarketingSessionRepository sessionRepository;
+    private final ConversionDeliveryLogRepository deliveryLogRepository;
+    private final MetaCapiService metaCapiService;
+    private final Ga4MeasurementService ga4MeasurementService;
 
     public AdminMarketingController(
             MarketingAnalyticsService analyticsService,
             MarketingExportService exportService,
             ChannelClassificationRuleRepository ruleRepository,
             MarketingAuditLogRepository auditLogRepository,
-            MarketingSessionRepository sessionRepository) {
+            MarketingSessionRepository sessionRepository,
+            ConversionDeliveryLogRepository deliveryLogRepository,
+            MetaCapiService metaCapiService,
+            Ga4MeasurementService ga4MeasurementService) {
         this.analyticsService = analyticsService;
         this.exportService = exportService;
         this.ruleRepository = ruleRepository;
         this.auditLogRepository = auditLogRepository;
         this.sessionRepository = sessionRepository;
+        this.deliveryLogRepository = deliveryLogRepository;
+        this.metaCapiService = metaCapiService;
+        this.ga4MeasurementService = ga4MeasurementService;
     }
 
     @GetMapping("/live-visitors")
@@ -234,6 +247,102 @@ public class AdminMarketingController {
     @Operation(summary = "List ordered channel classification rules")
     public ResponseEntity<ApiResponse<List<ChannelClassificationRule>>> getRules() {
         return ResponseEntity.ok(ApiResponse.ok("Rules loaded", ruleRepository.findAllByOrderByPriorityAsc()));
+    }
+
+    @GetMapping("/deliveries")
+    @PreAuthorize("hasRole('ADMIN') or @permissionGuard.has(authentication, 'MARKETING_VIEW')")
+    @Operation(summary = "List outgoing conversion delivery logs (Meta CAPI / GA4 MP) and health summary")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> getDeliveries(
+            @RequestParam(required = false) String target,
+            @RequestParam(required = false) String status) {
+        List<ConversionDeliveryLog> recent = deliveryLogRepository.findTop100ByOrderByCreatedAtDesc();
+
+        long sent = 0, failed = 0, skipped = 0, pendingRetry = 0, deadLetter = 0;
+        Instant lastSentAt = null;
+        List<Map<String, Object>> items = new java.util.ArrayList<>();
+
+        for (ConversionDeliveryLog d : recent) {
+            if ("SENT".equalsIgnoreCase(d.getStatus())) {
+                sent++;
+                if (d.getSentAt() != null && (lastSentAt == null || d.getSentAt().isAfter(lastSentAt))) {
+                    lastSentAt = d.getSentAt();
+                }
+            } else if ("FAILED".equalsIgnoreCase(d.getStatus())) {
+                failed++;
+                if (d.getAttempts() < 5) pendingRetry++;
+                else deadLetter++;
+            } else if ("SKIPPED".equalsIgnoreCase(d.getStatus())) {
+                skipped++;
+            }
+
+            if (target != null && !target.isBlank() && !target.equalsIgnoreCase(d.getTarget())) continue;
+            if (status != null && !status.isBlank() && !status.equalsIgnoreCase(d.getStatus())) continue;
+            items.add(toDeliveryDto(d));
+        }
+
+        Map<String, Object> summary = new java.util.LinkedHashMap<>();
+        summary.put("total", recent.size());
+        summary.put("sent", sent);
+        summary.put("failed", failed);
+        summary.put("skipped", skipped);
+        summary.put("pendingRetry", pendingRetry);
+        summary.put("deadLetter", deadLetter);
+        summary.put("lastSentAt", lastSentAt != null ? lastSentAt.toString() : null);
+
+        return ResponseEntity.ok(ApiResponse.ok("Delivery logs loaded", Map.of(
+                "summary", summary,
+                "items", items
+        )));
+    }
+
+    @PostMapping("/deliveries/{id}/retry")
+    @PreAuthorize("hasRole('ADMIN') or @permissionGuard.has(authentication, 'MARKETING_VIEW')")
+    @Operation(summary = "Manually retry a failed or skipped Meta CAPI / GA4 conversion delivery")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> retryDelivery(
+            @PathVariable String id,
+            Authentication authentication,
+            @AuthenticationPrincipal CustomUserDetails actor) {
+        ConversionDeliveryLog existing = deliveryLogRepository.findById(id)
+                .orElseThrow(() -> new com.ebs.biocrop.exception.AppException(
+                        "Delivery log not found", org.springframework.http.HttpStatus.NOT_FOUND));
+
+        ConversionDeliveryLog updated;
+        if ("GA4_MP".equalsIgnoreCase(existing.getTarget())) {
+            updated = ga4MeasurementService.retryById(id);
+        } else {
+            updated = metaCapiService.retryById(id);
+        }
+
+        if (actor != null) {
+            boolean isAdmin = hasAdminRole(authentication);
+            auditLogRepository.save(new MarketingAuditLog(
+                    actor.getId(),
+                    isAdmin ? "ROLE_ADMIN" : "ROLE_MARKETING",
+                    "RETRY_DELIVERY",
+                    "id=" + id + ",target=" + updated.getTarget() + ",status=" + updated.getStatus()));
+        }
+
+        return ResponseEntity.ok(ApiResponse.ok("Delivery retried", toDeliveryDto(updated)));
+    }
+
+    private Map<String, Object> toDeliveryDto(ConversionDeliveryLog d) {
+        Map<String, Object> m = new java.util.LinkedHashMap<>();
+        m.put("id", d.getId());
+        m.put("target", d.getTarget());
+        m.put("eventName", d.getEventName());
+        m.put("eventId", d.getEventId());
+        m.put("entityType", d.getEntityType());
+        m.put("entityId", d.getEntityId());
+        m.put("status", d.getStatus());
+        m.put("attempts", d.getAttempts());
+        m.put("lastHttpStatus", d.getLastHttpStatus());
+        m.put("lastError", d.getLastError());
+        m.put("nextRetryAt", d.getNextRetryAt() != null ? d.getNextRetryAt().toString() : null);
+        m.put("sentAt", d.getSentAt() != null ? d.getSentAt().toString() : null);
+        m.put("createdAt", d.getCreatedAt() != null ? d.getCreatedAt().toString() : null);
+        m.put("canRetry", !"SENT".equalsIgnoreCase(d.getStatus())
+                && d.getPayloadJson() != null && !d.getPayloadJson().isBlank());
+        return m;
     }
 
     private static boolean hasAdminRole(Authentication auth) {

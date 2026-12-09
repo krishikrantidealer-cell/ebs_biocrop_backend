@@ -19,6 +19,7 @@ public class ConversionDeliveryLog {
     private Integer lastHttpStatus;
     private String lastError;
     private Instant sentAt;
+    private String payloadJson;
     private Instant createdAt = Instant.now();
     private Instant updatedAt = Instant.now();
 
@@ -57,6 +58,9 @@ public class ConversionDeliveryLog {
 
     public Instant getSentAt() { return sentAt; }
     public void setSentAt(Instant sentAt) { this.sentAt = sentAt; }
+
+    public String getPayloadJson() { return payloadJson; }
+    public void setPayloadJson(String payloadJson) { this.payloadJson = payloadJson; }
 
     public Instant getCreatedAt() { return createdAt; }
     public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }

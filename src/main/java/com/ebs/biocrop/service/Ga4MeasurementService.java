@@ -9,6 +9,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Async;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 import java.net.URI;
@@ -122,8 +123,15 @@ public class Ga4MeasurementService {
             payload.put("user_id", order.getCustomerId());
         }
         payload.put("events", List.of(event));
+        dispatch(logEntry, payload);
+    }
 
-        logEntry.setAttempts(1);
+    private void dispatch(ConversionDeliveryLog logEntry, Map<String, Object> payload) {
+        try {
+            logEntry.setPayloadJson(objectMapper.writeValueAsString(payload));
+        } catch (Exception ignored) {}
+
+        logEntry.setAttempts(logEntry.getAttempts() + 1);
         logEntry.setUpdatedAt(Instant.now());
 
         try {
@@ -141,15 +149,70 @@ public class Ga4MeasurementService {
             if (resp.statusCode() >= 200 && resp.statusCode() < 300) {
                 logEntry.setStatus("SENT");
                 logEntry.setSentAt(Instant.now());
+                logEntry.setNextRetryAt(null);
+                logEntry.setLastError(null);
             } else {
                 logEntry.setStatus("FAILED");
                 logEntry.setLastError("GA4 MP HTTP " + resp.statusCode() + ": " + resp.body());
+                long delayMinutes = (long) Math.pow(2, Math.min(5, logEntry.getAttempts()));
+                logEntry.setNextRetryAt(Instant.now().plusSeconds(delayMinutes * 60));
             }
         } catch (Exception e) {
             logEntry.setStatus("FAILED");
             logEntry.setLastError(e.getMessage());
-            log.warn("GA4 Measurement Protocol dispatch failed for event {}: {}", eventId, e.getMessage());
+            long delayMinutes = (long) Math.pow(2, Math.min(5, logEntry.getAttempts()));
+            logEntry.setNextRetryAt(Instant.now().plusSeconds(delayMinutes * 60));
+            log.warn("GA4 Measurement Protocol dispatch failed for event {}: {}", logEntry.getEventId(), e.getMessage());
         }
         deliveryLogRepository.save(logEntry);
+    }
+
+    @Scheduled(fixedDelayString = "${app.ga4.retry-interval-ms:300000}")
+    public void retryFailedDeliveries() {
+        if (measurementId == null || measurementId.isBlank() || apiSecret == null || apiSecret.isBlank()) return;
+        List<ConversionDeliveryLog> failed = deliveryLogRepository
+                .findByStatusAndAttemptsLessThanAndNextRetryAtBefore("FAILED", 5, Instant.now());
+        for (ConversionDeliveryLog item : failed) {
+            if ("GA4_MP".equalsIgnoreCase(item.getTarget())) {
+                retryLogEntry(item);
+            }
+        }
+    }
+
+    public ConversionDeliveryLog retryById(String logId) {
+        ConversionDeliveryLog entry = deliveryLogRepository.findById(logId)
+                .orElseThrow(() -> new IllegalArgumentException("Delivery log not found: " + logId));
+        if ("SENT".equalsIgnoreCase(entry.getStatus())) {
+            return entry;
+        }
+        retryLogEntry(entry);
+        return deliveryLogRepository.findById(logId).orElse(entry);
+    }
+
+    @SuppressWarnings("unchecked")
+    private void retryLogEntry(ConversionDeliveryLog entry) {
+        if (measurementId == null || measurementId.isBlank() || apiSecret == null || apiSecret.isBlank()) {
+            entry.setStatus("SKIPPED");
+            entry.setLastError("GA4_MEASUREMENT_ID or GA4_API_SECRET not configured");
+            entry.setUpdatedAt(Instant.now());
+            deliveryLogRepository.save(entry);
+            return;
+        }
+        if (entry.getPayloadJson() == null || entry.getPayloadJson().isBlank()) {
+            entry.setStatus("FAILED");
+            entry.setLastError("No stored payload available to replay");
+            entry.setUpdatedAt(Instant.now());
+            deliveryLogRepository.save(entry);
+            return;
+        }
+        try {
+            Map<String, Object> payload = objectMapper.readValue(entry.getPayloadJson(), Map.class);
+            dispatch(entry, payload);
+        } catch (Exception ex) {
+            entry.setStatus("FAILED");
+            entry.setLastError("Replay parse error: " + ex.getMessage());
+            entry.setUpdatedAt(Instant.now());
+            deliveryLogRepository.save(entry);
+        }
     }
 }
