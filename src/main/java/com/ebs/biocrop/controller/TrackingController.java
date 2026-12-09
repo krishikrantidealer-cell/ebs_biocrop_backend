@@ -11,7 +11,7 @@ import com.ebs.biocrop.repository.MarketingSessionRepository;
 import com.ebs.biocrop.service.RateLimitGuard;
 import com.ebs.biocrop.service.AttributionEnrichmentService;
 import com.ebs.biocrop.service.IpGeoService;
-import com.ebs.biocrop.websocket.RealtimeWebSocketHandler;
+import com.ebs.biocrop.websocket.WebSocketService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
@@ -35,7 +35,7 @@ public class TrackingController {
     private final ChannelClassificationRuleRepository ruleRepository;
     private final AttributionEnrichmentService enrichmentService;
     private final RateLimitGuard rateLimitGuard;
-    private final RealtimeWebSocketHandler webSocketHandler;
+    private final WebSocketService webSocketService;
     private final IpGeoService ipGeoService;
 
     public TrackingController(
@@ -44,14 +44,14 @@ public class TrackingController {
             ChannelClassificationRuleRepository ruleRepository,
             AttributionEnrichmentService enrichmentService,
             RateLimitGuard rateLimitGuard,
-            RealtimeWebSocketHandler webSocketHandler,
+            WebSocketService webSocketService,
             IpGeoService ipGeoService) {
         this.sessionRepository = sessionRepository;
         this.leadAttributionRepository = leadAttributionRepository;
         this.ruleRepository = ruleRepository;
         this.enrichmentService = enrichmentService;
         this.rateLimitGuard = rateLimitGuard;
-        this.webSocketHandler = webSocketHandler;
+        this.webSocketService = webSocketService;
         this.ipGeoService = ipGeoService;
     }
 
@@ -89,26 +89,28 @@ public class TrackingController {
             MarketingSession existing = existingOpt.get();
             existing.setLastSeenAt(now);
             if (currentPage != null) existing.setCurrentPage(currentPage);
-            sessionRepository.save(existing);
             if (existing.getCity() == null && existing.getCountry() == null) {
-                ipGeoService.enrichSessionAsync(sessionId, ip, sessionRepository);
+                var geo = ipGeoService.resolveLocation(request, ip);
+                if (geo != null) {
+                    existing.setCity(geo.city());
+                    existing.setRegion(geo.region());
+                    existing.setCountry(geo.country());
+                }
             }
+            sessionRepository.save(existing);
             broadcastLiveVisitors();
             return ResponseEntity.ok(ApiResponse.ok("Session already logged", Map.of("sessionId", sessionId)));
         }
 
         MarketingSession session = buildSession(sessionId, body, request, now);
         if (currentPage != null) session.setCurrentPage(currentPage);
-        var headerGeo = ipGeoService.fromHeaders(request);
-        if (headerGeo != null) {
-            session.setCity(headerGeo.city());
-            session.setRegion(headerGeo.region());
-            session.setCountry(headerGeo.country());
+        var geo = ipGeoService.resolveLocation(request, ip);
+        if (geo != null) {
+            session.setCity(geo.city());
+            session.setRegion(geo.region());
+            session.setCountry(geo.country());
         }
         sessionRepository.save(session);
-        if (session.getCity() == null) {
-            ipGeoService.enrichSessionAsync(sessionId, ip, sessionRepository);
-        }
         broadcastLiveVisitors();
         return ResponseEntity.ok(ApiResponse.ok("Visit logged", Map.of("sessionId", sessionId, "channel", session.getChannel())));
     }
@@ -132,10 +134,15 @@ public class TrackingController {
                 .orElseGet(() -> buildSession(sessionId, body, request, now));
         session.setLastSeenAt(now);
         if (currentPage != null) session.setCurrentPage(currentPage);
-        sessionRepository.save(session);
         if (session.getCity() == null && session.getCountry() == null) {
-            ipGeoService.enrichSessionAsync(sessionId, ip, sessionRepository);
+            var geo = ipGeoService.resolveLocation(request, ip);
+            if (geo != null) {
+                session.setCity(geo.city());
+                session.setRegion(geo.region());
+                session.setCountry(geo.country());
+            }
         }
+        sessionRepository.save(session);
         broadcastLiveVisitors();
         return ResponseEntity.ok(ApiResponse.ok("Heartbeat recorded", Map.of("sessionId", sessionId)));
     }
@@ -163,7 +170,7 @@ public class TrackingController {
     private void broadcastLiveVisitors() {
         try {
             long liveVisitors = sessionRepository.countByLastSeenAtAfter(Instant.now().minusSeconds(90));
-            webSocketHandler.sendToRole("ROLE_ADMIN", "analytics:live_visitors", Map.of(
+            webSocketService.sendToRole("ROLE_ADMIN", "analytics:live_visitors", Map.of(
                     "liveVisitors", liveVisitors,
                     "windowSeconds", 90
             ));
