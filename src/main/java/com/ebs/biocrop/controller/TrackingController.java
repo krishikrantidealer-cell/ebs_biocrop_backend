@@ -109,6 +109,39 @@ public class TrackingController {
         return ResponseEntity.ok(ApiResponse.ok("Heartbeat recorded", Map.of("sessionId", sessionId)));
     }
 
+    @PostMapping("/leave")
+    @Operation(summary = "Mark visitor session as inactive when tab closes")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> leave(
+            @RequestBody(required = false) String rawBody,
+            HttpServletRequest request) {
+        String ip = enrichmentService.extractClientIp(request);
+        rateLimitGuard.enforce("tracking-leave", ip != null ? ip : "unknown", 300, Duration.ofMinutes(1));
+
+        String sessionId = extractSessionId(rawBody);
+        if (sessionId.isEmpty()) {
+            return ResponseEntity.ok(ApiResponse.ok("Ignored empty session", Map.of()));
+        }
+        sessionRepository.findBySessionId(sessionId).ifPresent(session -> {
+            session.setLastSeenAt(Instant.now().minus(10, ChronoUnit.MINUTES));
+            sessionRepository.save(session);
+        });
+        return ResponseEntity.ok(ApiResponse.ok("Leave recorded", Map.of("sessionId", sessionId)));
+    }
+
+    private String extractSessionId(String rawBody) {
+        if (rawBody == null || rawBody.isBlank()) return "";
+        String trimmed = rawBody.trim();
+        if (trimmed.startsWith("{")) {
+            try {
+                var node = new com.fasterxml.jackson.databind.ObjectMapper().readTree(trimmed);
+                if (node.has("sessionId")) {
+                    return node.get("sessionId").asText("").trim();
+                }
+            } catch (Exception ignored) {}
+        }
+        return trimmed.length() <= 128 ? trimmed : "";
+    }
+
     @SuppressWarnings("unchecked")
     private MarketingSession buildSession(
             String sessionId,

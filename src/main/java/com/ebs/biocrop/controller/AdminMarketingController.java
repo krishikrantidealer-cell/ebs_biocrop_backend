@@ -55,13 +55,13 @@ public class AdminMarketingController {
 
     @GetMapping("/live-visitors")
     @PreAuthorize("hasRole('ADMIN') or @permissionGuard.has(authentication, 'MARKETING_VIEW')")
-    @Operation(summary = "Get count of live website visitors active in the last 5 minutes")
+    @Operation(summary = "Get count of live website visitors active in the last 90 seconds")
     public ResponseEntity<ApiResponse<Map<String, Object>>> getLiveVisitors() {
-        Instant cutoff = Instant.now().minus(5, ChronoUnit.MINUTES);
+        Instant cutoff = Instant.now().minusSeconds(90);
         long liveVisitors = sessionRepository.countByLastSeenAtAfter(cutoff);
         return ResponseEntity.ok(ApiResponse.ok("Live visitors loaded", Map.of(
                 "liveVisitors", liveVisitors,
-                "windowMinutes", 5
+                "windowSeconds", 90
         )));
     }
 
