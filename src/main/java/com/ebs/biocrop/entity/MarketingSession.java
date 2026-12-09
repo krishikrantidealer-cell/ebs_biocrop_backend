@@ -19,6 +19,9 @@ public class MarketingSession {
     private String deviceType;
     private String inAppBrowser;
     private String currentPage;
+    private String city;
+    private String region;
+    private String country;
     private Instant visitedAt = Instant.now();
     private Instant lastSeenAt = Instant.now();
     private Instant expiresAt;
@@ -58,6 +61,15 @@ public class MarketingSession {
 
     public String getCurrentPage() { return currentPage; }
     public void setCurrentPage(String currentPage) { this.currentPage = currentPage; }
+
+    public String getCity() { return city; }
+    public void setCity(String city) { this.city = city; }
+
+    public String getRegion() { return region; }
+    public void setRegion(String region) { this.region = region; }
+
+    public String getCountry() { return country; }
+    public void setCountry(String country) { this.country = country; }
 
     public Instant getVisitedAt() { return visitedAt; }
     public void setVisitedAt(Instant visitedAt) { this.visitedAt = visitedAt; }

@@ -63,18 +63,23 @@ public class AdminMarketingController {
         Map<String, Long> channelCounts = new java.util.LinkedHashMap<>();
         Map<String, Long> deviceCounts = new java.util.LinkedHashMap<>();
         Map<String, Long> pageCounts = new java.util.LinkedHashMap<>();
+        Map<String, Long> locationCounts = new java.util.LinkedHashMap<>();
         List<Map<String, Object>> sessions = new java.util.ArrayList<>();
 
         for (var s : active) {
             String ch = (s.getChannel() != null && !s.getChannel().isBlank()) ? s.getChannel() : "Direct";
             String dev = (s.getDeviceType() != null && !s.getDeviceType().isBlank()) ? s.getDeviceType() : "Unknown";
-            String page = (s.getCurrentPage() != null && !s.getCurrentPage().isBlank())
+            String rawPage = (s.getCurrentPage() != null && !s.getCurrentPage().isBlank())
                     ? s.getCurrentPage()
                     : (s.getLandingPageUrl() != null && !s.getLandingPageUrl().isBlank() ? s.getLandingPageUrl() : "/");
+            String page = rawPage.replace("/#/", "/");
+            String loc = new com.ebs.biocrop.service.IpGeoService.GeoLocation(
+                    s.getCity(), s.getRegion(), s.getCountry()).formatDisplay();
 
             channelCounts.merge(ch, 1L, Long::sum);
             deviceCounts.merge(dev, 1L, Long::sum);
             pageCounts.merge(page, 1L, Long::sum);
+            locationCounts.merge(loc, 1L, Long::sum);
 
             if (sessions.size() < 50) {
                 Map<String, Object> item = new java.util.LinkedHashMap<>();
@@ -83,6 +88,10 @@ public class AdminMarketingController {
                 item.put("deviceType", dev);
                 item.put("inAppBrowser", s.getInAppBrowser() != null ? s.getInAppBrowser() : "");
                 item.put("currentPage", page);
+                item.put("location", loc);
+                item.put("city", s.getCity() != null ? s.getCity() : "");
+                item.put("region", s.getRegion() != null ? s.getRegion() : "");
+                item.put("country", s.getCountry() != null ? s.getCountry() : "");
                 item.put("utmCampaign", s.getUtmCampaign() != null ? s.getUtmCampaign() : "");
                 item.put("lastSeenAt", s.getLastSeenAt() != null ? s.getLastSeenAt().toString() : "");
                 sessions.add(item);
@@ -97,6 +106,11 @@ public class AdminMarketingController {
                 .sorted(Map.Entry.<String, Long>comparingByValue().reversed())
                 .map(e -> Map.<String, Object>of("deviceType", e.getKey(), "count", e.getValue()))
                 .toList();
+        List<Map<String, Object>> byLocation = locationCounts.entrySet().stream()
+                .sorted(Map.Entry.<String, Long>comparingByValue().reversed())
+                .limit(10)
+                .map(e -> Map.<String, Object>of("location", e.getKey(), "count", e.getValue()))
+                .toList();
         List<Map<String, Object>> topPages = pageCounts.entrySet().stream()
                 .sorted(Map.Entry.<String, Long>comparingByValue().reversed())
                 .limit(10)
@@ -108,6 +122,7 @@ public class AdminMarketingController {
         payload.put("windowSeconds", 90);
         payload.put("byChannel", byChannel);
         payload.put("byDevice", byDevice);
+        payload.put("byLocation", byLocation);
         payload.put("topPages", topPages);
         payload.put("sessions", sessions);
         return ResponseEntity.ok(ApiResponse.ok("Live visitors loaded", payload));
