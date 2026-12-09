@@ -36,11 +36,23 @@ public class MarketingAnalyticsService {
     }
 
     public Map<String, Object> getOverview(LocalDate fromDate, LocalDate toDate) {
-        PeriodMetrics current = computePeriod(fromDate, toDate);
+        return getOverview(fromDate, toDate, null, null, null, null, null, null);
+    }
+
+    public Map<String, Object> getOverview(
+            LocalDate fromDate,
+            LocalDate toDate,
+            String channel,
+            String orderStatus,
+            String paymentStatus,
+            String deviceType,
+            String state,
+            String pincode) {
+        PeriodMetrics current = computePeriod(fromDate, toDate, channel, orderStatus, paymentStatus, deviceType, state, pincode);
         long spanDays = Math.max(1, ChronoUnit.DAYS.between(fromDate, toDate) + 1);
         LocalDate prevTo = fromDate.minusDays(1);
         LocalDate prevFrom = prevTo.minusDays(spanDays - 1);
-        PeriodMetrics previous = computePeriod(prevFrom, prevTo);
+        PeriodMetrics previous = computePeriod(prevFrom, prevTo, channel, orderStatus, paymentStatus, deviceType, state, pincode);
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("from", fromDate.toString());
@@ -50,6 +62,132 @@ public class MarketingAnalyticsService {
         result.put("current", current.toMap());
         result.put("previous", previous.toMap());
         return result;
+    }
+
+    public Map<String, Object> getDailyTrends(
+            LocalDate fromDate,
+            LocalDate toDate,
+            String channel,
+            String orderStatus,
+            String paymentStatus,
+            String deviceType,
+            String state,
+            String pincode) {
+        Instant fromInst = fromDate.atStartOfDay(AttributionEnrichmentService.IST_ZONE).toInstant();
+        Instant toInst = toDate.plusDays(1).atStartOfDay(AttributionEnrichmentService.IST_ZONE).toInstant();
+        LocalDateTime fromLdt = fromDate.atStartOfDay();
+        LocalDateTime toLdt = toDate.plusDays(1).atStartOfDay();
+
+        List<Order> orders = findOrdersInRange(fromLdt, toLdt);
+        List<MarketingSession> sessions = findSessionsInRange(fromInst, toInst);
+        Map<String, OrderAttribution> attrByOrderId = loadAttributionsForOrders(orders);
+
+        long filteredVisitors = 0;
+        for (MarketingSession s : sessions) {
+            if (matchesSessionFilters(s, channel, deviceType)) filteredVisitors++;
+        }
+
+        Map<String, double[]> dailyStats = new LinkedHashMap<>();
+        LocalDate cursor = fromDate;
+        while (!cursor.isAfter(toDate)) {
+            dailyStats.put(cursor.toString(), new double[7]); // orders, paid, delivered, cancelled, rto, revenue, paidValue
+            cursor = cursor.plusDays(1);
+        }
+
+        Map<String, double[]> touchCompare = new LinkedHashMap<>(); // [ftOrders, ftRev, ltOrders, ltRev]
+        long totalOrders = 0;
+        long totalPaid = 0;
+        long totalDelivered = 0;
+
+        for (Order o : orders) {
+            OrderAttribution oa = attrByOrderId.get(o.getId());
+            if (!matchesOrderFilters(o, oa, channel, orderStatus, paymentStatus, deviceType, state, pincode)) {
+                continue;
+            }
+            totalOrders++;
+            boolean paid = isPaid(o);
+            String upperStatus = o.getOverallStatus() == null ? "" : o.getOverallStatus().toUpperCase(Locale.ROOT);
+            boolean delivered = "DELIVERED".equals(upperStatus);
+            boolean cancelled = "CANCELLED".equals(upperStatus);
+            boolean rto = RTO_STATUSES.contains(upperStatus);
+            double total = orderTotal(o);
+            double paidAmt = paid ? amountPaid(o) : 0.0;
+            if (paid) totalPaid++;
+            if (delivered) totalDelivered++;
+
+            LocalDateTime dt = o.getPlacedAt() != null ? o.getPlacedAt() : o.getCreatedAt();
+            if (dt != null) {
+                String dayKey = dt.toLocalDate().toString();
+                double[] d = dailyStats.get(dayKey);
+                if (d != null) {
+                    d[0] += 1;
+                    if (paid) d[1] += 1;
+                    if (delivered) d[2] += 1;
+                    if (cancelled) d[3] += 1;
+                    if (rto) d[4] += 1;
+                    if (delivered && paid) d[5] += total;
+                    if (paid) d[6] += paidAmt;
+                }
+            }
+
+            AttributionSummary sum = o.getAttributionSummary();
+            String ltCh = oa != null ? nonEmpty(oa.getChannel(), "Unattributed")
+                    : (sum != null ? nonEmpty(sum.getChannel(), "Unattributed") : "Unattributed");
+            String ftCh = oa != null && oa.getFirstTouch() != null
+                    ? nonEmpty(oa.getFirstTouch().getChannel(), ltCh)
+                    : (sum != null ? nonEmpty(sum.getFirstTouchChannel(), ltCh) : ltCh);
+            double rev = (delivered && paid) ? total : 0.0;
+
+            double[] ftArr = touchCompare.computeIfAbsent(ftCh, k -> new double[4]);
+            ftArr[0] += 1;
+            ftArr[1] += rev;
+
+            double[] ltArr = touchCompare.computeIfAbsent(ltCh, k -> new double[4]);
+            ltArr[2] += 1;
+            ltArr[3] += rev;
+        }
+
+        List<Map<String, Object>> dailyList = new ArrayList<>(dailyStats.size());
+        for (Map.Entry<String, double[]> e : dailyStats.entrySet()) {
+            double[] d = e.getValue();
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("date", e.getKey());
+            row.put("orders", (long) d[0]);
+            row.put("paidOrders", (long) d[1]);
+            row.put("deliveredOrders", (long) d[2]);
+            row.put("cancelledOrders", (long) d[3]);
+            row.put("rtoOrders", (long) d[4]);
+            row.put("revenue", Math.round(d[5] * 100.0) / 100.0);
+            row.put("paidValue", Math.round(d[6] * 100.0) / 100.0);
+            dailyList.add(row);
+        }
+
+        List<Map<String, Object>> touchList = new ArrayList<>(touchCompare.size());
+        for (Map.Entry<String, double[]> e : touchCompare.entrySet()) {
+            double[] v = e.getValue();
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("channel", e.getKey());
+            row.put("firstTouchOrders", (long) v[0]);
+            row.put("firstTouchRevenue", Math.round(v[1] * 100.0) / 100.0);
+            row.put("lastTouchOrders", (long) v[2]);
+            row.put("lastTouchRevenue", Math.round(v[3] * 100.0) / 100.0);
+            touchList.add(row);
+        }
+        touchList.sort((a, b) -> Long.compare(
+                ((Number) b.get("lastTouchOrders")).longValue() + ((Number) b.get("firstTouchOrders")).longValue(),
+                ((Number) a.get("lastTouchOrders")).longValue() + ((Number) a.get("firstTouchOrders")).longValue()));
+
+        Map<String, Object> funnel = new LinkedHashMap<>();
+        funnel.put("visitors", filteredVisitors);
+        funnel.put("orders", totalOrders);
+        funnel.put("paidOrders", totalPaid);
+        funnel.put("deliveredOrders", totalDelivered);
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("daily", dailyList);
+        out.put("firstVsLastTouch", touchList);
+        out.put("funnel", funnel);
+        return out;
     }
 
     public List<Map<String, Object>> getChannelPerformance(LocalDate fromDate, LocalDate toDate) {
@@ -255,6 +393,22 @@ public class MarketingAnalyticsService {
             String query,
             int page,
             int size) {
+        return getAttributedOrders(fromDate, toDate, channelFilter, campaignFilter, null, null, null, null, null, query, page, size);
+    }
+
+    public Map<String, Object> getAttributedOrders(
+            LocalDate fromDate,
+            LocalDate toDate,
+            String channelFilter,
+            String campaignFilter,
+            String orderStatusFilter,
+            String paymentStatusFilter,
+            String deviceTypeFilter,
+            String stateFilter,
+            String pincodeFilter,
+            String query,
+            int page,
+            int size) {
         LocalDateTime fromLdt = fromDate.atStartOfDay();
         LocalDateTime toLdt = toDate.plusDays(1).atStartOfDay();
         List<Order> orders = findOrdersInRange(fromLdt, toLdt);
@@ -267,17 +421,7 @@ public class MarketingAnalyticsService {
             return pb.compareTo(pa);
         });
 
-        List<String> orderIds = new ArrayList<>(orders.size());
-        for (Order o : orders) {
-            if (o.getId() != null) orderIds.add(o.getId());
-        }
-        Map<String, OrderAttribution> attrByOrderId = new HashMap<>();
-        if (!orderIds.isEmpty()) {
-            for (OrderAttribution oa : mongoTemplate.find(
-                    Query.query(Criteria.where("orderId").in(orderIds)), OrderAttribution.class)) {
-                attrByOrderId.put(oa.getOrderId(), oa);
-            }
-        }
+        Map<String, OrderAttribution> attrByOrderId = loadAttributionsForOrders(orders);
 
         String qLower = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
         String campLower = campaignFilter == null ? "" : campaignFilter.trim().toLowerCase(Locale.ROOT);
@@ -285,11 +429,13 @@ public class MarketingAnalyticsService {
 
         for (Order o : orders) {
             OrderAttribution oa = attrByOrderId.get(o.getId());
+            if (!matchesOrderFilters(o, oa, channelFilter, orderStatusFilter, paymentStatusFilter, deviceTypeFilter, stateFilter, pincodeFilter)) {
+                continue;
+            }
             AttributionSummary sum = o.getAttributionSummary();
 
             String channel = oa != null ? nonEmpty(oa.getChannel(), "Unattributed")
                     : (sum != null ? nonEmpty(sum.getChannel(), "Unattributed") : "Unattributed");
-            if (!matchesChannel(channel, channelFilter)) continue;
 
             String firstTouchChannel = oa != null && oa.getFirstTouch() != null
                     ? nonEmpty(oa.getFirstTouch().getChannel(), channel)
@@ -448,7 +594,15 @@ public class MarketingAnalyticsService {
         return dto;
     }
 
-    private PeriodMetrics computePeriod(LocalDate fromDate, LocalDate toDate) {
+    private PeriodMetrics computePeriod(
+            LocalDate fromDate,
+            LocalDate toDate,
+            String channelFilter,
+            String orderStatusFilter,
+            String paymentStatusFilter,
+            String deviceTypeFilter,
+            String stateFilter,
+            String pincodeFilter) {
         Instant fromInst = fromDate.atStartOfDay(AttributionEnrichmentService.IST_ZONE).toInstant();
         Instant toInst = toDate.plusDays(1).atStartOfDay(AttributionEnrichmentService.IST_ZONE).toInstant();
         LocalDateTime fromLdt = fromDate.atStartOfDay();
@@ -459,20 +613,25 @@ public class MarketingAnalyticsService {
         List<LeadAttribution> leads = findLeadsInRange(fromInst, toInst);
 
         PeriodMetrics m = new PeriodMetrics();
-        m.visitors = sessions.size();
+        for (MarketingSession s : sessions) {
+            if (matchesSessionFilters(s, channelFilter, deviceTypeFilter)) {
+                m.visitors++;
+            }
+        }
         for (LeadAttribution l : leads) {
+            if (!matchesChannel(nonEmpty(l.getChannel(), "Direct"), channelFilter)) continue;
             if ("WHATSAPP_CLICK".equals(l.getLeadType())) m.whatsappClicks++;
             else if ("CALL_CLICK".equals(l.getLeadType())) m.callClicks++;
             else m.enquiries++;
         }
 
-        Map<String, OrderAttribution> attrByOrderId = new HashMap<>();
-        for (OrderAttribution oa : mongoTemplate.find(
-                Query.query(Criteria.where("orderAt").gte(fromInst).lt(toInst)), OrderAttribution.class)) {
-            attrByOrderId.put(oa.getOrderId(), oa);
-        }
+        Map<String, OrderAttribution> attrByOrderId = loadAttributionsForOrders(orders);
 
         for (Order o : orders) {
+            OrderAttribution oa = attrByOrderId.get(o.getId());
+            if (!matchesOrderFilters(o, oa, channelFilter, orderStatusFilter, paymentStatusFilter, deviceTypeFilter, stateFilter, pincodeFilter)) {
+                continue;
+            }
             m.totalOrders++;
             double total = orderTotal(o);
             m.createdOrderValue += total;
@@ -503,13 +662,82 @@ public class MarketingAnalyticsService {
             if (o.getFinancialSummary() != null && o.getFinancialSummary().getRefundedTotal() != null) {
                 m.refundedValue += o.getFinancialSummary().getRefundedTotal().doubleValue();
             }
-            OrderAttribution oa = attrByOrderId.get(o.getId());
-            if (oa != null) {
-                if (Boolean.TRUE.equals(oa.getIsReturningCustomer())) m.returningCustomers++;
+            OrderAttribution oa2 = oa;
+            if (oa2 != null) {
+                if (Boolean.TRUE.equals(oa2.getIsReturningCustomer())) m.returningCustomers++;
                 else m.firstTimeCustomers++;
             }
         }
         return m;
+    }
+
+    private Map<String, OrderAttribution> loadAttributionsForOrders(List<Order> orders) {
+        List<String> orderIds = new ArrayList<>(orders.size());
+        for (Order o : orders) {
+            if (o.getId() != null) orderIds.add(o.getId());
+        }
+        Map<String, OrderAttribution> attrByOrderId = new HashMap<>();
+        if (!orderIds.isEmpty()) {
+            for (OrderAttribution oa : mongoTemplate.find(
+                    Query.query(Criteria.where("orderId").in(orderIds)), OrderAttribution.class)) {
+                attrByOrderId.put(oa.getOrderId(), oa);
+            }
+        }
+        return attrByOrderId;
+    }
+
+    private boolean matchesSessionFilters(MarketingSession s, String channelFilter, String deviceTypeFilter) {
+        if (!matchesChannel(nonEmpty(s.getChannel(), "Direct"), channelFilter)) return false;
+        if (deviceTypeFilter != null && !deviceTypeFilter.isBlank() && !"ALL".equalsIgnoreCase(deviceTypeFilter)) {
+            String dev = nonEmpty(s.getDeviceType(), "");
+            if (!dev.equalsIgnoreCase(deviceTypeFilter.trim())) return false;
+        }
+        return true;
+    }
+
+    private boolean matchesOrderFilters(
+            Order o,
+            OrderAttribution oa,
+            String channelFilter,
+            String orderStatusFilter,
+            String paymentStatusFilter,
+            String deviceTypeFilter,
+            String stateFilter,
+            String pincodeFilter) {
+        AttributionSummary sum = o.getAttributionSummary();
+        String ch = oa != null ? nonEmpty(oa.getChannel(), "Unattributed")
+                : (sum != null ? nonEmpty(sum.getChannel(), "Unattributed") : "Unattributed");
+        if (!matchesChannel(ch, channelFilter)) return false;
+
+        if (orderStatusFilter != null && !orderStatusFilter.isBlank() && !"ALL".equalsIgnoreCase(orderStatusFilter)) {
+            String st = nonEmpty(o.getOverallStatus(), "");
+            if ("RTO".equalsIgnoreCase(orderStatusFilter.trim())) {
+                if (!RTO_STATUSES.contains(st.toUpperCase(Locale.ROOT))) return false;
+            } else if (!st.equalsIgnoreCase(orderStatusFilter.trim())) {
+                return false;
+            }
+        }
+        if (paymentStatusFilter != null && !paymentStatusFilter.isBlank() && !"ALL".equalsIgnoreCase(paymentStatusFilter)) {
+            String pst = o.getPayment() != null ? nonEmpty(o.getPayment().getStatus(), "") : "";
+            if (!pst.equalsIgnoreCase(paymentStatusFilter.trim())) return false;
+        }
+        if (deviceTypeFilter != null && !deviceTypeFilter.isBlank() && !"ALL".equalsIgnoreCase(deviceTypeFilter)) {
+            String dev = oa != null ? nonEmpty(oa.getDeviceType(), "") : "";
+            if (!dev.equalsIgnoreCase(deviceTypeFilter.trim())) return false;
+        }
+        if (stateFilter != null && !stateFilter.isBlank()) {
+            String st = oa != null && oa.getState() != null && !oa.getState().isBlank()
+                    ? oa.getState()
+                    : (o.getShippingAddress() != null ? nonEmpty(o.getShippingAddress().getState(), "") : "");
+            if (!st.toLowerCase(Locale.ROOT).contains(stateFilter.trim().toLowerCase(Locale.ROOT))) return false;
+        }
+        if (pincodeFilter != null && !pincodeFilter.isBlank()) {
+            String pin = oa != null && oa.getPincode() != null && !oa.getPincode().isBlank()
+                    ? oa.getPincode()
+                    : (o.getShippingAddress() != null ? nonEmpty(o.getShippingAddress().getPincode(), "") : "");
+            if (!pin.toLowerCase(Locale.ROOT).contains(pincodeFilter.trim().toLowerCase(Locale.ROOT))) return false;
+        }
+        return true;
     }
 
     public List<Order> findOrdersInRange(LocalDateTime fromLdt, LocalDateTime toLdt) {

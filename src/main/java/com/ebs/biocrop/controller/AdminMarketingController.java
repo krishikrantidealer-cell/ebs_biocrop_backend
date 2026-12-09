@@ -146,10 +146,35 @@ public class AdminMarketingController {
     @Operation(summary = "Get marketing overview KPIs with previous-period comparison")
     public ResponseEntity<ApiResponse<Map<String, Object>>> getOverview(
             @RequestParam(required = false) String from,
-            @RequestParam(required = false) String to) {
+            @RequestParam(required = false) String to,
+            @RequestParam(required = false) String channel,
+            @RequestParam(required = false) String orderStatus,
+            @RequestParam(required = false) String paymentStatus,
+            @RequestParam(required = false) String deviceType,
+            @RequestParam(required = false) String state,
+            @RequestParam(required = false) String pincode) {
         LocalDate toDate = parseDate(to, LocalDate.now(AttributionEnrichmentService.IST_ZONE));
         LocalDate fromDate = parseDate(from, toDate.minusDays(29));
-        return ResponseEntity.ok(ApiResponse.ok("Marketing overview loaded", analyticsService.getOverview(fromDate, toDate)));
+        return ResponseEntity.ok(ApiResponse.ok("Marketing overview loaded",
+                analyticsService.getOverview(fromDate, toDate, channel, orderStatus, paymentStatus, deviceType, state, pincode)));
+    }
+
+    @GetMapping("/trends")
+    @PreAuthorize("hasRole('ADMIN') or @permissionGuard.has(authentication, 'MARKETING_VIEW')")
+    @Operation(summary = "Get daily order/revenue trends, funnel, and first-vs-last touch comparison")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> getTrends(
+            @RequestParam(required = false) String from,
+            @RequestParam(required = false) String to,
+            @RequestParam(required = false) String channel,
+            @RequestParam(required = false) String orderStatus,
+            @RequestParam(required = false) String paymentStatus,
+            @RequestParam(required = false) String deviceType,
+            @RequestParam(required = false) String state,
+            @RequestParam(required = false) String pincode) {
+        LocalDate toDate = parseDate(to, LocalDate.now(AttributionEnrichmentService.IST_ZONE));
+        LocalDate fromDate = parseDate(from, toDate.minusDays(29));
+        return ResponseEntity.ok(ApiResponse.ok("Marketing trends loaded",
+                analyticsService.getDailyTrends(fromDate, toDate, channel, orderStatus, paymentStatus, deviceType, state, pincode)));
     }
 
     @GetMapping("/channels")
@@ -196,13 +221,21 @@ public class AdminMarketingController {
             @RequestParam(required = false) String to,
             @RequestParam(required = false) String channel,
             @RequestParam(required = false) String campaign,
+            @RequestParam(required = false) String orderStatus,
+            @RequestParam(required = false) String paymentStatus,
+            @RequestParam(required = false) String deviceType,
+            @RequestParam(required = false) String state,
+            @RequestParam(required = false) String pincode,
             @RequestParam(required = false) String q,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "25") int size) {
         LocalDate toDate = parseDate(to, LocalDate.now(AttributionEnrichmentService.IST_ZONE));
         LocalDate fromDate = parseDate(from, toDate.minusDays(29));
         return ResponseEntity.ok(ApiResponse.ok("Attributed orders loaded",
-                analyticsService.getAttributedOrders(fromDate, toDate, channel, campaign, q, page, size)));
+                analyticsService.getAttributedOrders(
+                        fromDate, toDate, channel, campaign,
+                        orderStatus, paymentStatus, deviceType, state, pincode,
+                        q, page, size)));
     }
 
     @GetMapping("/orders/{orderId}/attribution")
@@ -257,6 +290,40 @@ public class AdminMarketingController {
                         "attachment; filename=\"ebs-marketing-orders-" + fromDate + "-to-" + toDate + ".csv\"")
                 .contentType(MediaType.parseMediaType("text/csv; charset=UTF-8"))
                 .body(bytes);
+    }
+
+    @GetMapping(value = "/export/channels.csv", produces = "text/csv")
+    @PreAuthorize("hasRole('ADMIN') or @permissionGuard.has(authentication, 'MARKETING_EXPORT')")
+    @Operation(summary = "Download channel performance CSV report")
+    public ResponseEntity<byte[]> exportChannelsCsv(
+            @RequestParam(required = false) String from,
+            @RequestParam(required = false) String to) {
+        LocalDate toDate = parseDate(to, LocalDate.now(AttributionEnrichmentService.IST_ZONE));
+        LocalDate fromDate = parseDate(from, toDate.minusDays(29));
+        String csv = exportService.exportChannelsCsv(fromDate, toDate);
+        String filename = "ebs-marketing-channels-" + fromDate + "-to-" + toDate + ".csv";
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + filename + "\"")
+                .contentType(MediaType.parseMediaType("text/csv; charset=UTF-8"))
+                .body(csv.getBytes(StandardCharsets.UTF_8));
+    }
+
+    @GetMapping(value = "/export/campaigns.csv", produces = "text/csv")
+    @PreAuthorize("hasRole('ADMIN') or @permissionGuard.has(authentication, 'MARKETING_EXPORT')")
+    @Operation(summary = "Download campaign performance CSV report")
+    public ResponseEntity<byte[]> exportCampaignsCsv(
+            @RequestParam(required = false) String from,
+            @RequestParam(required = false) String to,
+            @RequestParam(required = false) String channel,
+            @RequestParam(required = false) String q) {
+        LocalDate toDate = parseDate(to, LocalDate.now(AttributionEnrichmentService.IST_ZONE));
+        LocalDate fromDate = parseDate(from, toDate.minusDays(29));
+        String csv = exportService.exportCampaignsCsv(fromDate, toDate, channel, q);
+        String filename = "ebs-marketing-campaigns-" + fromDate + "-to-" + toDate + ".csv";
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + filename + "\"")
+                .contentType(MediaType.parseMediaType("text/csv; charset=UTF-8"))
+                .body(csv.getBytes(StandardCharsets.UTF_8));
     }
 
     @GetMapping("/rules")

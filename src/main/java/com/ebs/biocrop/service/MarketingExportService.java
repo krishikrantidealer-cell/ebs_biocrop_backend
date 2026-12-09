@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.Map;
 
 @Service
 public class MarketingExportService {
@@ -96,6 +97,65 @@ public class MarketingExportService {
             sb.append('\n');
         }
         return sb.toString();
+    }
+
+    public String exportChannelsCsv(LocalDate fromDate, LocalDate toDate) {
+        List<Map<String, Object>> rows = analyticsService.getChannelPerformance(fromDate, toDate);
+        StringBuilder sb = new StringBuilder();
+        sb.append("channel,visitors,customers,leads,orders,paid_orders,delivered_orders,cancelled_orders,rto_orders,")
+          .append("created_order_value,paid_order_value,delivered_revenue,cancelled_value,rto_value,aov,conversion_rate,avg_days_to_convert\n");
+        for (Map<String, Object> r : rows) {
+            sb.append(csv(str(r.get("channel")))).append(',')
+              .append(num(r.get("visitors"))).append(',')
+              .append(num(r.get("customers"))).append(',')
+              .append(num(r.get("leads"))).append(',')
+              .append(num(r.get("orders"))).append(',')
+              .append(num(r.get("paidOrders"))).append(',')
+              .append(num(r.get("deliveredOrders"))).append(',')
+              .append(num(r.get("cancelledOrders"))).append(',')
+              .append(num(r.get("rtoOrders"))).append(',')
+              .append(num(r.get("createdOrderValue"))).append(',')
+              .append(num(r.get("paidOrderValue"))).append(',')
+              .append(num(r.get("deliveredRevenue"))).append(',')
+              .append(num(r.get("cancelledValue"))).append(',')
+              .append(num(r.get("rtoValue"))).append(',')
+              .append(num(r.get("aov"))).append(',')
+              .append(num(r.get("conversionRate"))).append(',')
+              .append(num(r.get("avgDaysToConvert"))).append('\n');
+        }
+        return sb.toString();
+    }
+
+    public String exportCampaignsCsv(LocalDate fromDate, LocalDate toDate, String channel, String query) {
+        List<Map<String, Object>> rows = analyticsService.getCampaignPerformance(fromDate, toDate, channel, query);
+        StringBuilder sb = new StringBuilder();
+        sb.append("channel,utm_campaign,utm_source,utm_medium,utm_id,visitors,leads,orders,paid_orders,delivered_orders,")
+          .append("created_order_value,delivered_revenue,aov,conversion_rate\n");
+        for (Map<String, Object> r : rows) {
+            sb.append(csv(str(r.get("channel")))).append(',')
+              .append(csv(str(r.get("utmCampaign")))).append(',')
+              .append(csv(str(r.get("utmSource")))).append(',')
+              .append(csv(str(r.get("utmMedium")))).append(',')
+              .append(csv(str(r.get("utmId")))).append(',')
+              .append(num(r.get("visitors"))).append(',')
+              .append(num(r.get("leads"))).append(',')
+              .append(num(r.get("orders"))).append(',')
+              .append(num(r.get("paidOrders"))).append(',')
+              .append(num(r.get("deliveredOrders"))).append(',')
+              .append(num(r.get("createdOrderValue"))).append(',')
+              .append(num(r.get("deliveredRevenue"))).append(',')
+              .append(num(r.get("aov"))).append(',')
+              .append(num(r.get("conversionRate"))).append('\n');
+        }
+        return sb.toString();
+    }
+
+    private static String str(Object o) {
+        return o == null ? "" : String.valueOf(o);
+    }
+
+    private static String num(Object o) {
+        return o == null ? "0" : String.valueOf(o);
     }
 
     private void appendTouch(StringBuilder sb, TouchPoint tp) {
