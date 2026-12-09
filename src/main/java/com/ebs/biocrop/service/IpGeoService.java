@@ -71,9 +71,12 @@ public class IpGeoService {
         if (fromHdr != null && fromHdr.city() != null) {
             return fromHdr;
         }
-        if (!isValidPublicIp(ip)) return fromHdr;
+        String cleanIp = normalizeIp(ip);
+        if (!isValidPublicIp(cleanIp)) {
+            log.warn("[IP-GEO] Skipping non-public or invalid ip='{}' (normalized='{}')", ip, cleanIp);
+            return fromHdr;
+        }
 
-        String cleanIp = ip.trim();
         GeoLocation cached = cache.get(cleanIp);
         if (cached != null) return cached;
 
@@ -87,8 +90,8 @@ public class IpGeoService {
     }
 
     public void enrichSessionAsync(String sessionId, String ip, MarketingSessionRepository repo) {
-        if (sessionId == null || sessionId.isBlank() || !isValidPublicIp(ip)) return;
-        String cleanIp = ip.trim();
+        String cleanIp = normalizeIp(ip);
+        if (sessionId == null || sessionId.isBlank() || !isValidPublicIp(cleanIp)) return;
         GeoLocation cached = cache.get(cleanIp);
         if (cached != null) {
             applyToSession(sessionId, cached, repo);
@@ -105,9 +108,9 @@ public class IpGeoService {
     }
 
     private GeoLocation lookupIp(String ip) {
-        // 1. ip-api.com (fast HTTP, generous limit)
+        // 1. ip-api.com
         try {
-            String url = "http://ip-api.com/json/" + ip + "?fields=status,country,regionName,city";
+            String url = "http://ip-api.com/json/" + ip + "?fields=status,message,country,regionName,city";
             HttpRequest req = HttpRequest.newBuilder()
                     .uri(URI.create(url))
                     .timeout(Duration.ofSeconds(3))
@@ -123,7 +126,12 @@ public class IpGeoService {
                     if (city != null || region != null || country != null) {
                         return new GeoLocation(city, region, country);
                     }
+                } else {
+                    log.warn("[IP-GEO] ip-api.com status={} msg={} for {}",
+                            root.path("status").asText(), root.path("message").asText(), ip);
                 }
+            } else {
+                log.warn("[IP-GEO] ip-api.com HTTP {} for {}", resp.statusCode(), ip);
             }
         } catch (Exception ex) {
             log.warn("[IP-GEO] ip-api.com failed for {}: {}", ip, ex.getMessage());
@@ -147,7 +155,12 @@ public class IpGeoService {
                     if (city != null || region != null || country != null) {
                         return new GeoLocation(city, region, country);
                     }
+                } else {
+                    log.warn("[IP-GEO] ipwho.is success=false msg={} for {}",
+                            root.path("message").asText(), ip);
                 }
+            } else {
+                log.warn("[IP-GEO] ipwho.is HTTP {} for {}", resp.statusCode(), ip);
             }
         } catch (Exception ex) {
             log.warn("[IP-GEO] ipwho.is failed for {}: {}", ip, ex.getMessage());
@@ -170,6 +183,8 @@ public class IpGeoService {
                 if (city != null || region != null || country != null) {
                     return new GeoLocation(city, region, country);
                 }
+            } else {
+                log.warn("[IP-GEO] ipinfo.io HTTP {} for {}", resp.statusCode(), ip);
             }
         } catch (Exception ex) {
             log.warn("[IP-GEO] ipinfo.io failed for {}: {}", ip, ex.getMessage());
@@ -193,11 +208,23 @@ public class IpGeoService {
         return t.isEmpty() || "?".equals(t) || "null".equalsIgnoreCase(t) ? null : t;
     }
 
+    private static String normalizeIp(String ip) {
+        if (ip == null) return "";
+        String t = ip.trim();
+        if (t.startsWith("[") && t.contains("]")) {
+            t = t.substring(1, t.indexOf(']'));
+        }
+        int pct = t.indexOf('%');
+        if (pct > 0) {
+            t = t.substring(0, pct);
+        }
+        return t.trim();
+    }
+
     private static boolean isValidPublicIp(String ip) {
         if (ip == null || ip.isBlank()) return false;
-        String t = ip.trim();
-        if (!t.matches("[0-9a-fA-F.:]+")) return false;
-        return !t.equals("127.0.0.1") && !t.equals("::1") && !t.startsWith("10.")
-                && !t.startsWith("192.168.") && !t.equalsIgnoreCase("unknown");
+        if (!ip.matches("[0-9a-fA-F.:]+")) return false;
+        return !ip.equals("127.0.0.1") && !ip.equals("::1") && !ip.startsWith("10.")
+                && !ip.startsWith("192.168.") && !ip.equalsIgnoreCase("unknown");
     }
 }
