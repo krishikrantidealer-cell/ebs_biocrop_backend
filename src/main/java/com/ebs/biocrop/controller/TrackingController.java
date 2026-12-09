@@ -10,6 +10,7 @@ import com.ebs.biocrop.repository.LeadAttributionRepository;
 import com.ebs.biocrop.repository.MarketingSessionRepository;
 import com.ebs.biocrop.service.RateLimitGuard;
 import com.ebs.biocrop.service.AttributionEnrichmentService;
+import com.ebs.biocrop.websocket.RealtimeWebSocketHandler;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
@@ -33,18 +34,21 @@ public class TrackingController {
     private final ChannelClassificationRuleRepository ruleRepository;
     private final AttributionEnrichmentService enrichmentService;
     private final RateLimitGuard rateLimitGuard;
+    private final RealtimeWebSocketHandler webSocketHandler;
 
     public TrackingController(
             MarketingSessionRepository sessionRepository,
             LeadAttributionRepository leadAttributionRepository,
             ChannelClassificationRuleRepository ruleRepository,
             AttributionEnrichmentService enrichmentService,
-            RateLimitGuard rateLimitGuard) {
+            RateLimitGuard rateLimitGuard,
+            RealtimeWebSocketHandler webSocketHandler) {
         this.sessionRepository = sessionRepository;
         this.leadAttributionRepository = leadAttributionRepository;
         this.ruleRepository = ruleRepository;
         this.enrichmentService = enrichmentService;
         this.rateLimitGuard = rateLimitGuard;
+        this.webSocketHandler = webSocketHandler;
     }
 
     @GetMapping("/config")
@@ -80,11 +84,13 @@ public class TrackingController {
             MarketingSession existing = existingOpt.get();
             existing.setLastSeenAt(now);
             sessionRepository.save(existing);
+            broadcastLiveVisitors();
             return ResponseEntity.ok(ApiResponse.ok("Session already logged", Map.of("sessionId", sessionId)));
         }
 
         MarketingSession session = buildSession(sessionId, body, request, now);
         sessionRepository.save(session);
+        broadcastLiveVisitors();
         return ResponseEntity.ok(ApiResponse.ok("Visit logged", Map.of("sessionId", sessionId, "channel", session.getChannel())));
     }
 
@@ -106,6 +112,7 @@ public class TrackingController {
                 .orElseGet(() -> buildSession(sessionId, body, request, now));
         session.setLastSeenAt(now);
         sessionRepository.save(session);
+        broadcastLiveVisitors();
         return ResponseEntity.ok(ApiResponse.ok("Heartbeat recorded", Map.of("sessionId", sessionId)));
     }
 
@@ -125,7 +132,18 @@ public class TrackingController {
             session.setLastSeenAt(Instant.now().minus(10, ChronoUnit.MINUTES));
             sessionRepository.save(session);
         });
+        broadcastLiveVisitors();
         return ResponseEntity.ok(ApiResponse.ok("Leave recorded", Map.of("sessionId", sessionId)));
+    }
+
+    private void broadcastLiveVisitors() {
+        try {
+            long liveVisitors = sessionRepository.countByLastSeenAtAfter(Instant.now().minusSeconds(90));
+            webSocketHandler.sendToRole("ROLE_ADMIN", "analytics:live_visitors", Map.of(
+                    "liveVisitors", liveVisitors,
+                    "windowSeconds", 90
+            ));
+        } catch (Exception ignored) {}
     }
 
     private String extractSessionId(String rawBody) {
