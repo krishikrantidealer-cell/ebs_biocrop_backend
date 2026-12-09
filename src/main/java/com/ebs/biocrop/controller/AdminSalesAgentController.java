@@ -137,6 +137,13 @@ public class AdminSalesAgentController {
         if (request.permissions() != null) {
             agent.setPermissions(sanitizePermissions(request.permissions()));
         }
+        if (request.password() != null && !request.password().isBlank()) {
+            String trimmedPwd = request.password().trim();
+            if (trimmedPwd.length() < 6) {
+                throw new AppException("Password must be at least 6 characters", HttpStatus.BAD_REQUEST);
+            }
+            agent.setPasswordHash(passwordEncoder.encode(trimmedPwd));
+        }
         agent.setUpdatedAt(LocalDateTime.now());
         User saved = userRepository.save(agent);
 
@@ -316,7 +323,8 @@ public class AdminSalesAgentController {
             String lastName,
             String phoneNumber,
             String role,
-            Set<String> permissions
+            Set<String> permissions,
+            String password
     ) {}
 
     public record UpdateStatusRequest(Boolean blocked, Boolean resetPassword, String newPassword) {}
