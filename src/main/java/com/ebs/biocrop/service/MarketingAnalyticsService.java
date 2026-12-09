@@ -334,7 +334,7 @@ public class MarketingAnalyticsService {
             row.put("orderNumber", orderNumber);
             row.put("customerName", customerName);
             row.put("placedAt", o.getPlacedAt() != null ? o.getPlacedAt().toString() : (o.getCreatedAt() != null ? o.getCreatedAt().toString() : null));
-            row.put("orderValue", round2(orderTotal(o)));
+            row.put("orderValue", Math.round(orderTotal(o) * 100.0) / 100.0);
             row.put("orderStatus", nonEmpty(o.getOverallStatus(), "UNKNOWN"));
             row.put("paymentStatus", o.getPayment() != null ? nonEmpty(o.getPayment().getStatus(), "UNKNOWN") : "UNKNOWN");
             row.put("paid", isPaid(o));
@@ -378,7 +378,7 @@ public class MarketingAnalyticsService {
             dto.putIfAbsent("orderNumber", order.getOrderNumber());
             dto.put("orderStatus", nonEmpty(order.getOverallStatus(), "UNKNOWN"));
             dto.put("paymentStatus", order.getPayment() != null ? nonEmpty(order.getPayment().getStatus(), "UNKNOWN") : "UNKNOWN");
-            dto.put("orderValue", round2(orderTotal(order)));
+            dto.put("orderValue", Math.round(orderTotal(order) * 100.0) / 100.0);
             dto.put("customerName", order.getCustomerSnapshot() != null ? nonEmpty(order.getCustomerSnapshot().getName(), "Customer") : "Customer");
             dto.put("placedAt", order.getPlacedAt() != null ? order.getPlacedAt().toString() : null);
             if ((dto.get("state") == null || String.valueOf(dto.get("state")).isBlank()) && order.getShippingAddress() != null) {
