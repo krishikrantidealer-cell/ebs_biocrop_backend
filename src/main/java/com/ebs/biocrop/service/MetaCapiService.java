@@ -84,8 +84,8 @@ public class MetaCapiService {
         if (order.getItems() != null) {
             for (var item : order.getItems()) {
                 numItems += item.getQuantity() != null ? item.getQuantity() : 1;
-                String sku = item.getVariantSnapshot() != null ? item.getVariantSnapshot().getSku() : null;
-                String cid = (sku != null && !sku.isBlank()) ? sku.trim() : item.getProductId();
+                String vid = item.getVariantId();
+                String cid = (vid != null && !vid.isBlank()) ? vid.trim() : item.getProductId();
                 if (cid != null && !cid.isBlank() && !contentIds.contains(cid)) {
                     contentIds.add(cid);
                 }
