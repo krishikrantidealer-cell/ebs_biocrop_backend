@@ -9,11 +9,9 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.net.URI;
-import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -50,7 +48,7 @@ public class IpGeoService {
     public IpGeoService(ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
         this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofMillis(1500))
+                .connectTimeout(Duration.ofSeconds(3))
                 .build();
     }
 
@@ -66,74 +64,53 @@ public class IpGeoService {
     }
 
     /**
-     * Resolves location from headers, in-memory IP cache, or quick IP lookup (1.5s timeout).
+     * Resolves location from headers, in-memory IP cache, or quick IP lookup.
      */
     public GeoLocation resolveLocation(HttpServletRequest request, String ip) {
         GeoLocation fromHdr = fromHeaders(request);
         if (fromHdr != null && fromHdr.city() != null) {
             return fromHdr;
         }
-        if (isPrivateOrEmptyIp(ip)) return fromHdr;
+        if (!isValidPublicIp(ip)) return fromHdr;
 
-        GeoLocation cached = cache.get(ip);
+        String cleanIp = ip.trim();
+        GeoLocation cached = cache.get(cleanIp);
         if (cached != null) return cached;
 
-        GeoLocation lookedUp = lookupIp(ip);
+        GeoLocation lookedUp = lookupIp(cleanIp);
         if (lookedUp != null) {
             if (cache.size() > 10000) cache.clear();
-            cache.put(ip, lookedUp);
+            cache.put(cleanIp, lookedUp);
             return lookedUp;
         }
         return fromHdr;
     }
 
     public void enrichSessionAsync(String sessionId, String ip, MarketingSessionRepository repo) {
-        if (sessionId == null || sessionId.isBlank() || isPrivateOrEmptyIp(ip)) return;
-        GeoLocation cached = cache.get(ip);
+        if (sessionId == null || sessionId.isBlank() || !isValidPublicIp(ip)) return;
+        String cleanIp = ip.trim();
+        GeoLocation cached = cache.get(cleanIp);
         if (cached != null) {
             applyToSession(sessionId, cached, repo);
             return;
         }
         CompletableFuture.runAsync(() -> {
-            GeoLocation geo = lookupIp(ip);
+            GeoLocation geo = lookupIp(cleanIp);
             if (geo != null) {
                 if (cache.size() > 10000) cache.clear();
-                cache.put(ip, geo);
+                cache.put(cleanIp, geo);
                 applyToSession(sessionId, geo, repo);
             }
         });
     }
 
     private GeoLocation lookupIp(String ip) {
+        // 1. ip-api.com (fast HTTP, generous limit)
         try {
-            String url = "https://ipwho.is/" + URLEncoder.encode(ip, StandardCharsets.UTF_8);
+            String url = "http://ip-api.com/json/" + ip + "?fields=status,country,regionName,city";
             HttpRequest req = HttpRequest.newBuilder()
                     .uri(URI.create(url))
-                    .timeout(Duration.ofMillis(1500))
-                    .GET()
-                    .build();
-            HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
-            if (resp.statusCode() == 200) {
-                JsonNode root = objectMapper.readTree(resp.body());
-                if (root.path("success").asBoolean(true)) {
-                    String city = trimHeader(root.path("city").asText(null));
-                    String region = trimHeader(root.path("region").asText(null));
-                    String country = trimHeader(root.path("country").asText(null));
-                    if (city != null || region != null || country != null) {
-                        return new GeoLocation(city, region, country);
-                    }
-                }
-            }
-        } catch (Exception ex) {
-            log.debug("[IP-GEO] ipwho.is lookup failed for {}: {}", ip, ex.getMessage());
-        }
-
-        try {
-            String url = "http://ip-api.com/json/" + URLEncoder.encode(ip, StandardCharsets.UTF_8)
-                    + "?fields=status,country,regionName,city";
-            HttpRequest req = HttpRequest.newBuilder()
-                    .uri(URI.create(url))
-                    .timeout(Duration.ofMillis(1500))
+                    .timeout(Duration.ofSeconds(3))
                     .GET()
                     .build();
             HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
@@ -149,8 +126,55 @@ public class IpGeoService {
                 }
             }
         } catch (Exception ex) {
-            log.debug("[IP-GEO] ip-api.com fallback failed for {}: {}", ip, ex.getMessage());
+            log.warn("[IP-GEO] ip-api.com failed for {}: {}", ip, ex.getMessage());
         }
+
+        // 2. ipwho.is fallback
+        try {
+            String url = "https://ipwho.is/" + ip;
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create(url))
+                    .timeout(Duration.ofSeconds(3))
+                    .GET()
+                    .build();
+            HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+            if (resp.statusCode() == 200) {
+                JsonNode root = objectMapper.readTree(resp.body());
+                if (root.path("success").asBoolean(true)) {
+                    String city = trimHeader(root.path("city").asText(null));
+                    String region = trimHeader(root.path("region").asText(null));
+                    String country = trimHeader(root.path("country").asText(null));
+                    if (city != null || region != null || country != null) {
+                        return new GeoLocation(city, region, country);
+                    }
+                }
+            }
+        } catch (Exception ex) {
+            log.warn("[IP-GEO] ipwho.is failed for {}: {}", ip, ex.getMessage());
+        }
+
+        // 3. ipinfo.io fallback
+        try {
+            String url = "https://ipinfo.io/" + ip + "/json";
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create(url))
+                    .timeout(Duration.ofSeconds(3))
+                    .GET()
+                    .build();
+            HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+            if (resp.statusCode() == 200) {
+                JsonNode root = objectMapper.readTree(resp.body());
+                String city = trimHeader(root.path("city").asText(null));
+                String region = trimHeader(root.path("region").asText(null));
+                String country = trimHeader(root.path("country").asText(null));
+                if (city != null || region != null || country != null) {
+                    return new GeoLocation(city, region, country);
+                }
+            }
+        } catch (Exception ex) {
+            log.warn("[IP-GEO] ipinfo.io failed for {}: {}", ip, ex.getMessage());
+        }
+
         return null;
     }
 
@@ -169,10 +193,11 @@ public class IpGeoService {
         return t.isEmpty() || "?".equals(t) || "null".equalsIgnoreCase(t) ? null : t;
     }
 
-    private static boolean isPrivateOrEmptyIp(String ip) {
-        if (ip == null || ip.isBlank()) return true;
+    private static boolean isValidPublicIp(String ip) {
+        if (ip == null || ip.isBlank()) return false;
         String t = ip.trim();
-        return t.equals("127.0.0.1") || t.equals("::1") || t.startsWith("10.")
-                || t.startsWith("192.168.") || t.equalsIgnoreCase("unknown");
+        if (!t.matches("[0-9a-fA-F.:]+")) return false;
+        return !t.equals("127.0.0.1") && !t.equals("::1") && !t.startsWith("10.")
+                && !t.startsWith("192.168.") && !t.equalsIgnoreCase("unknown");
     }
 }
