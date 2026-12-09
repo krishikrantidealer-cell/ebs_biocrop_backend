@@ -79,16 +79,19 @@ public class TrackingController {
             return ResponseEntity.ok(ApiResponse.ok("Ignored empty session", Map.of()));
         }
         Instant now = Instant.now();
+        String currentPage = extractCurrentPage(body);
         var existingOpt = sessionRepository.findBySessionId(sessionId);
         if (existingOpt.isPresent()) {
             MarketingSession existing = existingOpt.get();
             existing.setLastSeenAt(now);
+            if (currentPage != null) existing.setCurrentPage(currentPage);
             sessionRepository.save(existing);
             broadcastLiveVisitors();
             return ResponseEntity.ok(ApiResponse.ok("Session already logged", Map.of("sessionId", sessionId)));
         }
 
         MarketingSession session = buildSession(sessionId, body, request, now);
+        if (currentPage != null) session.setCurrentPage(currentPage);
         sessionRepository.save(session);
         broadcastLiveVisitors();
         return ResponseEntity.ok(ApiResponse.ok("Visit logged", Map.of("sessionId", sessionId, "channel", session.getChannel())));
@@ -108,9 +111,11 @@ public class TrackingController {
         }
 
         Instant now = Instant.now();
+        String currentPage = extractCurrentPage(body);
         MarketingSession session = sessionRepository.findBySessionId(sessionId)
                 .orElseGet(() -> buildSession(sessionId, body, request, now));
         session.setLastSeenAt(now);
+        if (currentPage != null) session.setCurrentPage(currentPage);
         sessionRepository.save(session);
         broadcastLiveVisitors();
         return ResponseEntity.ok(ApiResponse.ok("Heartbeat recorded", Map.of("sessionId", sessionId)));
@@ -158,6 +163,14 @@ public class TrackingController {
             } catch (Exception ignored) {}
         }
         return trimmed.length() <= 128 ? trimmed : "";
+    }
+
+    private String extractCurrentPage(Map<String, Object> body) {
+        Object raw = body != null ? body.get("currentPage") : null;
+        if (raw == null) return null;
+        String page = raw.toString().trim();
+        if (page.isEmpty()) return null;
+        return page.length() > 300 ? page.substring(0, 300) : page;
     }
 
     @SuppressWarnings("unchecked")

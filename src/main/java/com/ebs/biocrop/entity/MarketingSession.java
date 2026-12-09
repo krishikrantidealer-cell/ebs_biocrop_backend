@@ -18,6 +18,7 @@ public class MarketingSession {
     private String referrer;
     private String deviceType;
     private String inAppBrowser;
+    private String currentPage;
     private Instant visitedAt = Instant.now();
     private Instant lastSeenAt = Instant.now();
     private Instant expiresAt;
@@ -54,6 +55,9 @@ public class MarketingSession {
 
     public String getInAppBrowser() { return inAppBrowser; }
     public void setInAppBrowser(String inAppBrowser) { this.inAppBrowser = inAppBrowser; }
+
+    public String getCurrentPage() { return currentPage; }
+    public void setCurrentPage(String currentPage) { this.currentPage = currentPage; }
 
     public Instant getVisitedAt() { return visitedAt; }
     public void setVisitedAt(Instant visitedAt) { this.visitedAt = visitedAt; }

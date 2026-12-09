@@ -55,14 +55,62 @@ public class AdminMarketingController {
 
     @GetMapping("/live-visitors")
     @PreAuthorize("hasRole('ADMIN') or @permissionGuard.has(authentication, 'MARKETING_VIEW')")
-    @Operation(summary = "Get count of live website visitors active in the last 90 seconds")
+    @Operation(summary = "Get live website visitor count and real-time breakdown (last 90 seconds)")
     public ResponseEntity<ApiResponse<Map<String, Object>>> getLiveVisitors() {
         Instant cutoff = Instant.now().minusSeconds(90);
-        long liveVisitors = sessionRepository.countByLastSeenAtAfter(cutoff);
-        return ResponseEntity.ok(ApiResponse.ok("Live visitors loaded", Map.of(
-                "liveVisitors", liveVisitors,
-                "windowSeconds", 90
-        )));
+        var active = sessionRepository.findByLastSeenAtAfterOrderByLastSeenAtDesc(cutoff);
+
+        Map<String, Long> channelCounts = new java.util.LinkedHashMap<>();
+        Map<String, Long> deviceCounts = new java.util.LinkedHashMap<>();
+        Map<String, Long> pageCounts = new java.util.LinkedHashMap<>();
+        List<Map<String, Object>> sessions = new java.util.ArrayList<>();
+
+        for (var s : active) {
+            String ch = (s.getChannel() != null && !s.getChannel().isBlank()) ? s.getChannel() : "Direct";
+            String dev = (s.getDeviceType() != null && !s.getDeviceType().isBlank()) ? s.getDeviceType() : "Unknown";
+            String page = (s.getCurrentPage() != null && !s.getCurrentPage().isBlank())
+                    ? s.getCurrentPage()
+                    : (s.getLandingPageUrl() != null && !s.getLandingPageUrl().isBlank() ? s.getLandingPageUrl() : "/");
+
+            channelCounts.merge(ch, 1L, Long::sum);
+            deviceCounts.merge(dev, 1L, Long::sum);
+            pageCounts.merge(page, 1L, Long::sum);
+
+            if (sessions.size() < 50) {
+                Map<String, Object> item = new java.util.LinkedHashMap<>();
+                item.put("sessionId", s.getSessionId());
+                item.put("channel", ch);
+                item.put("deviceType", dev);
+                item.put("inAppBrowser", s.getInAppBrowser() != null ? s.getInAppBrowser() : "");
+                item.put("currentPage", page);
+                item.put("utmCampaign", s.getUtmCampaign() != null ? s.getUtmCampaign() : "");
+                item.put("lastSeenAt", s.getLastSeenAt() != null ? s.getLastSeenAt().toString() : "");
+                sessions.add(item);
+            }
+        }
+
+        List<Map<String, Object>> byChannel = channelCounts.entrySet().stream()
+                .sorted(Map.Entry.<String, Long>comparingByValue().reversed())
+                .map(e -> Map.<String, Object>of("channel", e.getKey(), "count", e.getValue()))
+                .toList();
+        List<Map<String, Object>> byDevice = deviceCounts.entrySet().stream()
+                .sorted(Map.Entry.<String, Long>comparingByValue().reversed())
+                .map(e -> Map.<String, Object>of("deviceType", e.getKey(), "count", e.getValue()))
+                .toList();
+        List<Map<String, Object>> topPages = pageCounts.entrySet().stream()
+                .sorted(Map.Entry.<String, Long>comparingByValue().reversed())
+                .limit(10)
+                .map(e -> Map.<String, Object>of("page", e.getKey(), "count", e.getValue()))
+                .toList();
+
+        Map<String, Object> payload = new java.util.LinkedHashMap<>();
+        payload.put("liveVisitors", active.size());
+        payload.put("windowSeconds", 90);
+        payload.put("byChannel", byChannel);
+        payload.put("byDevice", byDevice);
+        payload.put("topPages", topPages);
+        payload.put("sessions", sessions);
+        return ResponseEntity.ok(ApiResponse.ok("Live visitors loaded", payload));
     }
 
     @GetMapping("/overview")
