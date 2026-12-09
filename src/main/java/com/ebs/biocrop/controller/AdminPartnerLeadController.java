@@ -58,7 +58,7 @@ public class AdminPartnerLeadController {
     }
 
     @DeleteMapping("/{id}")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasRole('ADMIN') or @permissionGuard.hasAny(authentication, 'USERS_SELLERS_VIEW', 'LEADS_VIEW', 'LEADS_MANAGE')")
     @Operation(summary = "Delete a partner lead")
     public ResponseEntity<ApiResponse<Map<String, Object>>> delete(@PathVariable String id) {
         if (!repository.existsById(id)) {
