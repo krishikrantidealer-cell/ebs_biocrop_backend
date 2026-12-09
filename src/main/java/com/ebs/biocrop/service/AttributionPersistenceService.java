@@ -20,6 +20,9 @@ public class AttributionPersistenceService {
     private final UserRepository userRepository;
     private final MetaCapiService metaCapiService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private Ga4MeasurementService ga4MeasurementService;
+
     public AttributionPersistenceService(
             AttributionEnrichmentService enrichmentService,
             OrderAttributionRepository orderAttributionRepository,
@@ -164,6 +167,11 @@ public class AttributionPersistenceService {
         }
         try {
             metaCapiService.sendPurchaseEvent(order, saved);
+        } catch (Exception ignored) {}
+        try {
+            if (ga4MeasurementService != null) {
+                ga4MeasurementService.sendPurchaseEvent(order, saved);
+            }
         } catch (Exception ignored) {}
         return saved;
     }
