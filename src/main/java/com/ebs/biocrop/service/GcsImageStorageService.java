@@ -4,6 +4,7 @@ import com.ebs.biocrop.entity.ProductImage;
 import com.ebs.biocrop.entity.enums.ImageResolution;
 import com.ebs.biocrop.exception.AppException;
 import com.google.cloud.storage.BlobInfo;
+import com.google.cloud.storage.HttpMethod;
 import com.google.cloud.storage.Storage;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -12,6 +13,7 @@ import org.springframework.stereotype.Service;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 import java.net.URL;
 import java.util.concurrent.ConcurrentHashMap;
@@ -169,6 +171,36 @@ public class GcsImageStorageService {
             }
             return "data:" + contentType + ";base64," + java.util.Base64.getEncoder().encodeToString(mediaBytes);
         }
+    }
+
+    public Map<String, String> createBannerMediaUploadUrl(String bannerId, String extension, String contentType, boolean isVideo) {
+        requireSafeSegment(bannerId, "Banner ID");
+        String normalizedExtension = extension == null ? (isVideo ? "mp4" : "jpeg") : extension.toLowerCase(Locale.ROOT);
+        String folder = isVideo ? "videos" : "images";
+        String objectName = "Banners/" + bannerId + "/" + folder + "/" + UUID.randomUUID() + "." + normalizedExtension;
+        BlobInfo blobInfo = BlobInfo.newBuilder(bucketName, objectName)
+                .setContentType(contentType)
+                .build();
+        URL signedUrl = storage.signUrl(
+                blobInfo,
+                15,
+                TimeUnit.MINUTES,
+                Storage.SignUrlOption.httpMethod(HttpMethod.PUT),
+                Storage.SignUrlOption.withContentType(),
+                Storage.SignUrlOption.withV4Signature());
+        return Map.of(
+                "uploadUrl", signedUrl.toString(),
+                "storageUri", "gs://" + bucketName + "/" + objectName,
+                "contentType", contentType,
+                "mediaType", isVideo ? "VIDEO" : "IMAGE"
+        );
+    }
+
+    public boolean isBannerObjectOwned(String bannerId, String storageUri) {
+        if (storageUri == null || storageUri.isBlank()) return false;
+        requireSafeSegment(bannerId, "Banner ID");
+        String prefix = "gs://" + bucketName + "/Banners/" + bannerId + "/";
+        return storageUri.startsWith(prefix);
     }
 
     public String createBannerImageReadUrl(String bannerId, String storageUri) {

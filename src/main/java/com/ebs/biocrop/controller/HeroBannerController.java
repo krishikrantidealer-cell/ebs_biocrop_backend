@@ -80,6 +80,10 @@ public class HeroBannerController {
 
     public record BannerReorderRequest(List<String> orderedIds) {}
 
+    public record BannerUploadUrlRequest(String fileName, String contentType) {}
+
+    public record BannerConfirmMediaRequest(String storageUri, String mediaType) {}
+
     @GetMapping("/api/v1/banners")
     @Operation(summary = "List active hero banners for the storefront")
     public ResponseEntity<ApiResponse<List<Map<String, Object>>>> listPublicBanners() {
@@ -247,6 +251,79 @@ public class HeroBannerController {
         banner.setUpdatedAt(LocalDateTime.now());
         HeroBanner saved = bannerRepository.save(banner);
         if (oldUri != null && !oldUri.equals(newUri)) {
+            imageStorage.deleteBannerImage(bannerId, oldUri);
+        }
+        broadcastBannerChange(isVideo ? "VIDEO_UPDATED" : "IMAGE_UPDATED", saved.getId());
+        return ResponseEntity.ok(ApiResponse.ok(isVideo ? "Hero banner video uploaded" : "Hero banner image uploaded", toDto(saved)));
+    }
+
+    @PostMapping("/api/v1/admin/banners/{bannerId}/upload-url")
+    @PreAuthorize("@permissionGuard.has(authentication, 'CATALOG_MANAGE')")
+    @SecurityRequirement(name = "bearerAuth")
+    @Operation(summary = "Get a direct GCS signed PUT URL for large hero banner videos/images")
+    public ResponseEntity<ApiResponse<Map<String, String>>> getBannerMediaUploadUrl(
+            @PathVariable String bannerId,
+            @RequestBody BannerUploadUrlRequest req) {
+        bannerRepository.findById(bannerId)
+                .orElseThrow(() -> new ResourceNotFoundException("HeroBanner", "id", bannerId));
+        String origName = req != null && req.fileName() != null ? req.fileName().toLowerCase(Locale.ROOT) : "";
+        String rawCt = req != null && req.contentType() != null ? req.contentType().toLowerCase(Locale.ROOT) : "";
+
+        boolean isVideo = rawCt.startsWith("video/")
+                || origName.endsWith(".mp4")
+                || origName.endsWith(".webm")
+                || origName.endsWith(".mov");
+
+        String contentType;
+        String ext;
+        if (isVideo) {
+            if (rawCt.contains("webm") || origName.endsWith(".webm")) {
+                contentType = "video/webm";
+                ext = "webm";
+            } else if (rawCt.contains("quicktime") || origName.endsWith(".mov")) {
+                contentType = "video/quicktime";
+                ext = "mov";
+            } else {
+                contentType = "video/mp4";
+                ext = "mp4";
+            }
+        } else {
+            if (rawCt.equals("image/png") || origName.endsWith(".png")) {
+                contentType = "image/png";
+                ext = "png";
+            } else if (rawCt.equals("image/webp") || origName.endsWith(".webp")) {
+                contentType = "image/webp";
+                ext = "webp";
+            } else {
+                contentType = "image/jpeg";
+                ext = "jpg";
+            }
+        }
+
+        Map<String, String> result = imageStorage.createBannerMediaUploadUrl(bannerId, ext, contentType, isVideo);
+        return ResponseEntity.ok(ApiResponse.ok("Signed upload URL generated", result));
+    }
+
+    @PostMapping("/api/v1/admin/banners/{bannerId}/confirm-media")
+    @PreAuthorize("@permissionGuard.has(authentication, 'CATALOG_MANAGE')")
+    @SecurityRequirement(name = "bearerAuth")
+    @Operation(summary = "Confirm direct GCS media upload for a hero banner")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> confirmBannerMedia(
+            @PathVariable String bannerId,
+            @RequestBody BannerConfirmMediaRequest req) {
+        HeroBanner banner = bannerRepository.findById(bannerId)
+                .orElseThrow(() -> new ResourceNotFoundException("HeroBanner", "id", bannerId));
+        if (req == null || req.storageUri() == null || !imageStorage.isBannerObjectOwned(bannerId, req.storageUri())) {
+            throw new AppException("Invalid banner media storageUri", HttpStatus.BAD_REQUEST);
+        }
+        boolean isVideo = "VIDEO".equalsIgnoreCase(req.mediaType())
+                || req.storageUri().toLowerCase(Locale.ROOT).contains("/videos/");
+        String oldUri = banner.getImageUri();
+        banner.setImageUri(req.storageUri());
+        banner.setMediaType(isVideo ? "VIDEO" : "IMAGE");
+        banner.setUpdatedAt(LocalDateTime.now());
+        HeroBanner saved = bannerRepository.save(banner);
+        if (oldUri != null && !oldUri.equals(req.storageUri())) {
             imageStorage.deleteBannerImage(bannerId, oldUri);
         }
         broadcastBannerChange(isVideo ? "VIDEO_UPDATED" : "IMAGE_UPDATED", saved.getId());
