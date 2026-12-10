@@ -403,17 +403,17 @@ public class MarketingAnalyticsService {
             out.add(acc.toMap());
         }
         out.sort((a, b) -> {
-            int cmp = Double.compare(
-                    ((Number) b.get("deliveredRevenue")).doubleValue(),
-                    ((Number) a.get("deliveredRevenue")).doubleValue());
+            double revB = b.get("deliveredRevenue") instanceof Number n ? n.doubleValue() : 0.0;
+            double revA = a.get("deliveredRevenue") instanceof Number n ? n.doubleValue() : 0.0;
+            int cmp = Double.compare(revB, revA);
             if (cmp != 0) return cmp;
-            cmp = Double.compare(
-                    ((Number) b.get("paidOrderValue")).doubleValue(),
-                    ((Number) a.get("paidOrderValue")).doubleValue());
+            long ordB = b.get("orders") instanceof Number n ? n.longValue() : 0L;
+            long ordA = a.get("orders") instanceof Number n ? n.longValue() : 0L;
+            cmp = Long.compare(ordB, ordA);
             if (cmp != 0) return cmp;
-            return Long.compare(
-                    ((Number) b.get("orders")).longValue(),
-                    ((Number) a.get("orders")).longValue());
+            long visB = b.get("visitors") instanceof Number n ? n.longValue() : 0L;
+            long visA = a.get("visitors") instanceof Number n ? n.longValue() : 0L;
+            return Long.compare(visB, visA);
         });
         return out;
     }
