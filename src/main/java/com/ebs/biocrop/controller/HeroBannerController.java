@@ -41,6 +41,32 @@ public class HeroBannerController {
         this.webSocketService = webSocketService;
     }
 
+    @jakarta.annotation.PostConstruct
+    public void backfillMissingBannerLinks() {
+        Map<String, String> defaults = Map.of(
+                "6b0d26ba84a1cf77c77f589d", "/category/6ab4f6f619ec643fd9bf362c", // Banner 1: Crop Protection
+                "6b126309fb9d96793e330e0f", "/category/all",                      // Banner 2: All Products
+                "6b12632cfb9d96793e330e10", "/category/6ab4f6f619ec643fd9bf3621", // Banner 3: Fungicides
+                "6b126334fb9d96793e330e11", "/category/6ab4f6f619ec643fd9bf362c", // Banner 4: Crop Protection
+                "6b12633afb9d96793e330e12", "/category/6ab4f6f619ec643fd9bf362c", // Banner 5: Crop Protection
+                "6b126341fb9d96793e330e13", "/category/6ab4f6f619ec643fd9bf362c"  // Banner 6: Crop Protection
+        );
+        try {
+            List<HeroBanner> toSave = new ArrayList<>();
+            for (HeroBanner b : bannerRepository.findAllById(defaults.keySet())) {
+                if (b.getCtaLink() == null || b.getCtaLink().isBlank()) {
+                    b.setCtaLink(defaults.get(b.getId()));
+                    b.setUpdatedAt(LocalDateTime.now());
+                    toSave.add(b);
+                }
+            }
+            if (!toSave.isEmpty()) {
+                bannerRepository.saveAll(toSave);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
     public record BannerWriteRequest(
             String title,
             String subtitle,
