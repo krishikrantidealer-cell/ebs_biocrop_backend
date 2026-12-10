@@ -412,7 +412,8 @@ public class FastrrCatalogController {
     @PostMapping("/fastrr/checkout/token")
     @Operation(summary = "Generate Fastrr Checkout Token", description = "Signs cart payload with HMAC-SHA256 and returns a Fastrr checkout access token")
     public ResponseEntity<ApiResponse<Map<String, Object>>> createCheckoutToken(
-            @RequestBody(required = false) Map<String, Object> request) {
+            @RequestBody(required = false) Map<String, Object> request,
+            jakarta.servlet.http.HttpServletRequest httpRequest) {
         if (fastrrCheckoutService == null || !fastrrCheckoutService.isConfigured()) {
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                     .body(ApiResponse.error("Fastrr Checkout integration is not configured"));
@@ -485,7 +486,7 @@ public class FastrrCatalogController {
                         ? (Map<String, Object>) request.get("attribution")
                         : null;
                 attributionPersistenceService.savePendingAttribution(
-                        "fastrr:" + tokenData.get("fastrrOrderId"), null, attr, null);
+                        "fastrr:" + tokenData.get("fastrrOrderId"), null, attr, httpRequest);
             } catch (Exception ignored) {}
         }
         return ResponseEntity.ok(ApiResponse.ok("Fastrr checkout token generated", tokenData));

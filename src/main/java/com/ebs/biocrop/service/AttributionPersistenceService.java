@@ -105,14 +105,12 @@ public class AttributionPersistenceService {
             userRepository.save(customer);
         }
 
-        String ip = enrichmentService.extractClientIp(request);
-        if ((ip == null || ip.isBlank()) && pending != null) {
-            ip = pending.getIpAddress();
-        }
-        String ua = enrichmentService.extractUserAgent(request);
-        if ((ua == null || ua.isBlank()) && pending != null) {
-            ua = pending.getUserAgent();
-        }
+        String ip = (pending != null && pending.getIpAddress() != null && !pending.getIpAddress().isBlank())
+                ? pending.getIpAddress()
+                : enrichmentService.extractClientIp(request);
+        String ua = (pending != null && pending.getUserAgent() != null && !pending.getUserAgent().isBlank())
+                ? pending.getUserAgent()
+                : enrichmentService.extractUserAgent(request);
 
         Instant orderAt = order.getPlacedAt() != null
                 ? order.getPlacedAt().atZone(AttributionEnrichmentService.IST_ZONE).toInstant()
@@ -164,9 +162,8 @@ public class AttributionPersistenceService {
             order.setAttributionSummary(summary);
             orderRepository.save(order);
         }
-        if (pending != null) {
-            pendingRepository.deleteByLookupKey(pendingLookupKey);
-        }
+        // Keep pending attribution until its 24h TTL expires so multi-seller sub-orders (-S1, -S2, -S3)
+        // in the same Fastrr checkout all receive the customer's browser UA, IP, and touchpoints.
         try {
             metaCapiService.sendPurchaseEvent(order, saved);
         } catch (Exception ignored) {}
