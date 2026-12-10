@@ -148,18 +148,26 @@ public class GcsImageStorageService {
     }
 
     public String uploadBannerImage(String bannerId, byte[] imageBytes, String extension, String contentType) {
+        return uploadBannerMedia(bannerId, imageBytes, extension, contentType, false);
+    }
+
+    public String uploadBannerMedia(String bannerId, byte[] mediaBytes, String extension, String contentType, boolean isVideo) {
         requireSafeSegment(bannerId, "Banner ID");
-        if (imageBytes == null || imageBytes.length == 0) {
-            throw badRequest("Image data is empty");
+        if (mediaBytes == null || mediaBytes.length == 0) {
+            throw badRequest(isVideo ? "Video data is empty" : "Image data is empty");
         }
-        String normalizedExtension = extension == null ? "jpeg" : extension.toLowerCase(Locale.ROOT);
-        String objectName = "Banners/" + bannerId + "/images/" + UUID.randomUUID() + "." + normalizedExtension;
+        String normalizedExtension = extension == null ? (isVideo ? "mp4" : "jpeg") : extension.toLowerCase(Locale.ROOT);
+        String folder = isVideo ? "videos" : "images";
+        String objectName = "Banners/" + bannerId + "/" + folder + "/" + UUID.randomUUID() + "." + normalizedExtension;
         try {
             BlobInfo blobInfo = BlobInfo.newBuilder(bucketName, objectName).setContentType(contentType).build();
-            storage.create(blobInfo, imageBytes, Storage.BlobTargetOption.doesNotExist());
+            storage.create(blobInfo, mediaBytes, Storage.BlobTargetOption.doesNotExist());
             return "gs://" + bucketName + "/" + objectName;
         } catch (Exception ex) {
-            return "data:" + contentType + ";base64," + java.util.Base64.getEncoder().encodeToString(imageBytes);
+            if (isVideo) {
+                throw new IllegalStateException("Failed to upload banner video to storage: " + ex.getMessage(), ex);
+            }
+            return "data:" + contentType + ";base64," + java.util.Base64.getEncoder().encodeToString(mediaBytes);
         }
     }
 

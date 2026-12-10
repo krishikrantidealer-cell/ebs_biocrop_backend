@@ -23,6 +23,10 @@ public class HeroBanner {
     @Field(write = Field.Write.ALWAYS)
     private String imageUri;
     @Field(write = Field.Write.ALWAYS)
+    private String mediaType = "IMAGE";
+    @Field(write = Field.Write.ALWAYS)
+    private Boolean muted = true;
+    @Field(write = Field.Write.ALWAYS)
     private Integer sortOrder = 0;
     @Field(write = Field.Write.ALWAYS)
     private Boolean active = true;
@@ -50,6 +54,10 @@ public class HeroBanner {
     public void setCtaLink(String ctaLink) { this.ctaLink = ctaLink; }
     public String getImageUri() { return imageUri; }
     public void setImageUri(String imageUri) { this.imageUri = imageUri; }
+    public String getMediaType() { return mediaType; }
+    public void setMediaType(String mediaType) { this.mediaType = mediaType == null || mediaType.isBlank() ? "IMAGE" : mediaType.toUpperCase(java.util.Locale.ROOT); }
+    public Boolean getMuted() { return muted; }
+    public void setMuted(Boolean muted) { this.muted = muted == null ? true : muted; }
     public Integer getSortOrder() { return sortOrder; }
     public void setSortOrder(Integer sortOrder) { this.sortOrder = sortOrder == null ? 0 : sortOrder; }
     public Boolean getActive() { return active; }

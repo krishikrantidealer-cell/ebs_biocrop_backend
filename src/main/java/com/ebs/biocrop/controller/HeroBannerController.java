@@ -74,7 +74,8 @@ public class HeroBannerController {
             String buttonText,
             String ctaLink,
             Integer sortOrder,
-            Boolean active
+            Boolean active,
+            Boolean muted
     ) {}
 
     public record BannerReorderRequest(List<String> orderedIds) {}
@@ -184,40 +185,72 @@ public class HeroBannerController {
         return ResponseEntity.ok(ApiResponse.ok("Hero banner updated", toDto(saved)));
     }
 
-    @PostMapping(value = "/api/v1/admin/banners/{bannerId}/image", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PostMapping(value = {"/api/v1/admin/banners/{bannerId}/image", "/api/v1/admin/banners/{bannerId}/media"}, consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @PreAuthorize("@permissionGuard.has(authentication, 'CATALOG_MANAGE')")
     @SecurityRequirement(name = "bearerAuth")
-    @Operation(summary = "Upload/replace hero banner image")
+    @Operation(summary = "Upload/replace hero banner image or video")
     public ResponseEntity<ApiResponse<Map<String, Object>>> uploadBannerImage(
             @PathVariable String bannerId,
             @RequestPart("file") MultipartFile file) {
         HeroBanner banner = bannerRepository.findById(bannerId)
                 .orElseThrow(() -> new ResourceNotFoundException("HeroBanner", "id", bannerId));
         if (file == null || file.isEmpty()) {
-            throw new AppException("Banner image file is required", HttpStatus.BAD_REQUEST);
+            throw new AppException("Banner media file is required", HttpStatus.BAD_REQUEST);
         }
-        String contentType = file.getContentType() == null ? "image/jpeg" : file.getContentType().toLowerCase(Locale.ROOT);
-        String ext = switch (contentType) {
-            case "image/png" -> "png";
-            case "image/webp" -> "webp";
-            default -> "jpg";
-        };
+        String origName = file.getOriginalFilename() == null ? "" : file.getOriginalFilename().toLowerCase(Locale.ROOT);
+        String rawCt = file.getContentType() == null ? "" : file.getContentType().toLowerCase(Locale.ROOT);
+
+        boolean isVideo = rawCt.startsWith("video/")
+                || origName.endsWith(".mp4")
+                || origName.endsWith(".webm")
+                || origName.endsWith(".mov");
+
+        String contentType;
+        String ext;
+        if (isVideo) {
+            if (rawCt.contains("webm") || origName.endsWith(".webm")) {
+                contentType = "video/webm";
+                ext = "webm";
+            } else if (rawCt.contains("quicktime") || origName.endsWith(".mov")) {
+                contentType = "video/quicktime";
+                ext = "mov";
+            } else {
+                contentType = "video/mp4";
+                ext = "mp4";
+            }
+        } else {
+            if (rawCt.equals("image/png") || origName.endsWith(".png")) {
+                contentType = "image/png";
+                ext = "png";
+            } else if (rawCt.equals("image/webp") || origName.endsWith(".webp")) {
+                contentType = "image/webp";
+                ext = "webp";
+            } else if (rawCt.equals("image/jpeg") || rawCt.equals("image/jpg")
+                    || origName.endsWith(".jpg") || origName.endsWith(".jpeg") || rawCt.isBlank()) {
+                contentType = "image/jpeg";
+                ext = "jpg";
+            } else {
+                throw new AppException("Unsupported banner media format. Allowed: PNG, JPG, WEBP, MP4, WEBM, MOV", HttpStatus.BAD_REQUEST);
+            }
+        }
+
         byte[] bytes;
         try {
             bytes = file.getBytes();
         } catch (IOException e) {
-            throw new AppException("Failed to read banner image bytes", HttpStatus.BAD_REQUEST);
+            throw new AppException("Failed to read banner media bytes", HttpStatus.BAD_REQUEST);
         }
         String oldUri = banner.getImageUri();
-        String newUri = imageStorage.uploadBannerImage(bannerId, bytes, ext, contentType);
+        String newUri = imageStorage.uploadBannerMedia(bannerId, bytes, ext, contentType, isVideo);
         banner.setImageUri(newUri);
+        banner.setMediaType(isVideo ? "VIDEO" : "IMAGE");
         banner.setUpdatedAt(LocalDateTime.now());
         HeroBanner saved = bannerRepository.save(banner);
         if (oldUri != null && !oldUri.equals(newUri)) {
             imageStorage.deleteBannerImage(bannerId, oldUri);
         }
-        broadcastBannerChange("IMAGE_UPDATED", saved.getId());
-        return ResponseEntity.ok(ApiResponse.ok("Hero banner image uploaded", toDto(saved)));
+        broadcastBannerChange(isVideo ? "VIDEO_UPDATED" : "IMAGE_UPDATED", saved.getId());
+        return ResponseEntity.ok(ApiResponse.ok(isVideo ? "Hero banner video uploaded" : "Hero banner image uploaded", toDto(saved)));
     }
 
     @PatchMapping("/api/v1/admin/banners/{bannerId}/toggle")
@@ -255,6 +288,7 @@ public class HeroBannerController {
         if (req.ctaLink() != null) banner.setCtaLink(req.ctaLink().trim());
         if (req.sortOrder() != null) banner.setSortOrder(req.sortOrder());
         if (req.active() != null) banner.setActive(req.active());
+        if (req.muted() != null) banner.setMuted(req.muted());
     }
 
     private void broadcastBannerChange(String action, String bannerId) {
@@ -273,7 +307,17 @@ public class HeroBannerController {
         m.put("tag", b.getTag() == null ? "" : b.getTag());
         m.put("buttonText", b.getButtonText() == null ? "" : b.getButtonText());
         m.put("ctaLink", b.getCtaLink() == null ? "" : b.getCtaLink());
-        m.put("imageUrl", imageStorage.createBannerImageReadUrl(b.getId(), b.getImageUri()));
+        String resolvedUrl = imageStorage.createBannerImageReadUrl(b.getId(), b.getImageUri());
+        String resolvedMediaType = b.getMediaType();
+        if (resolvedMediaType == null || resolvedMediaType.isBlank()) {
+            String uriLower = b.getImageUri() == null ? "" : b.getImageUri().toLowerCase(Locale.ROOT);
+            resolvedMediaType = (uriLower.contains("/videos/") || uriLower.endsWith(".mp4")
+                    || uriLower.endsWith(".webm") || uriLower.endsWith(".mov")) ? "VIDEO" : "IMAGE";
+        }
+        m.put("imageUrl", resolvedUrl);
+        m.put("mediaUrl", resolvedUrl);
+        m.put("mediaType", resolvedMediaType);
+        m.put("muted", b.getMuted() == null || Boolean.TRUE.equals(b.getMuted()));
         m.put("sortOrder", b.getSortOrder() == null ? 0 : b.getSortOrder());
         m.put("active", Boolean.TRUE.equals(b.getActive()));
         m.put("createdAt", b.getCreatedAt() != null ? b.getCreatedAt().toString() : null);
