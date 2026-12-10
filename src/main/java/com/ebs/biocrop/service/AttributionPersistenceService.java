@@ -152,8 +152,10 @@ public class AttributionPersistenceService {
         oa.setOrderAt(orderAt);
         oa.setDaysToConvert(daysToConvert);
         if (customer != null) {
-            long priorOrders = orderRepository.countByCustomerId(customer.getId());
-            oa.setIsReturningCustomer(priorOrders > 1);
+            boolean returning = (order.getCheckoutGroupId() != null && !order.getCheckoutGroupId().isBlank())
+                    ? orderRepository.existsByCustomerIdAndCheckoutGroupIdNot(customer.getId(), order.getCheckoutGroupId())
+                    : orderRepository.countByCustomerId(customer.getId()) > 1;
+            oa.setIsReturningCustomer(returning);
         }
 
         OrderAttribution saved = orderAttributionRepository.save(oa);

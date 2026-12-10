@@ -199,6 +199,7 @@ public class MarketingAnalyticsService {
         List<Order> orders = findOrdersInRange(fromLdt, toLdt);
         List<MarketingSession> sessions = findSessionsInRange(fromInst, toInst);
         List<LeadAttribution> leads = findLeadsInRange(fromInst, toInst);
+        Map<String, OrderAttribution> attrByOrderId = loadAttributionsForOrders(orders);
 
         Map<String, ChannelAcc> map = new LinkedHashMap<>();
         for (MarketingSession s : sessions) {
@@ -212,9 +213,11 @@ public class MarketingAnalyticsService {
             }
         }
         for (Order o : orders) {
-            String ch = (o.getAttributionSummary() != null && o.getAttributionSummary().getChannel() != null)
-                    ? o.getAttributionSummary().getChannel()
-                    : "Unattributed";
+            OrderAttribution oa = attrByOrderId.get(o.getId());
+            String ch = oa != null ? nonEmpty(oa.getChannel(), "Unattributed")
+                    : ((o.getAttributionSummary() != null && o.getAttributionSummary().getChannel() != null)
+                            ? o.getAttributionSummary().getChannel()
+                            : "Unattributed");
             ChannelAcc acc = map.computeIfAbsent(ch, ChannelAcc::new);
             acc.orders++;
             if (o.getCustomerId() != null) acc.customerIds.add(o.getCustomerId());
@@ -248,9 +251,19 @@ public class MarketingAnalyticsService {
         for (ChannelAcc acc : map.values()) {
             out.add(acc.toMap());
         }
-        out.sort((a, b) -> Double.compare(
-                ((Number) b.get("deliveredRevenue")).doubleValue(),
-                ((Number) a.get("deliveredRevenue")).doubleValue()));
+        out.sort((a, b) -> {
+            int cmp = Double.compare(
+                    ((Number) b.get("deliveredRevenue")).doubleValue(),
+                    ((Number) a.get("deliveredRevenue")).doubleValue());
+            if (cmp != 0) return cmp;
+            cmp = Double.compare(
+                    ((Number) b.get("paidOrderValue")).doubleValue(),
+                    ((Number) a.get("paidOrderValue")).doubleValue());
+            if (cmp != 0) return cmp;
+            return Long.compare(
+                    ((Number) b.get("orders")).longValue(),
+                    ((Number) a.get("orders")).longValue());
+        });
         return out;
     }
 
@@ -322,9 +335,19 @@ public class MarketingAnalyticsService {
             }
             out.add(acc.toMap());
         }
-        out.sort((a, b) -> Double.compare(
-                ((Number) b.get("deliveredRevenue")).doubleValue(),
-                ((Number) a.get("deliveredRevenue")).doubleValue()));
+        out.sort((a, b) -> {
+            int cmp = Double.compare(
+                    ((Number) b.get("deliveredRevenue")).doubleValue(),
+                    ((Number) a.get("deliveredRevenue")).doubleValue());
+            if (cmp != 0) return cmp;
+            cmp = Double.compare(
+                    ((Number) b.get("paidOrderValue")).doubleValue(),
+                    ((Number) a.get("paidOrderValue")).doubleValue());
+            if (cmp != 0) return cmp;
+            return Long.compare(
+                    ((Number) b.get("orders")).longValue(),
+                    ((Number) a.get("orders")).longValue());
+        });
         return out;
     }
 
@@ -379,9 +402,19 @@ public class MarketingAnalyticsService {
         for (LandingAcc acc : map.values()) {
             out.add(acc.toMap());
         }
-        out.sort((a, b) -> Double.compare(
-                ((Number) b.get("deliveredRevenue")).doubleValue(),
-                ((Number) a.get("deliveredRevenue")).doubleValue()));
+        out.sort((a, b) -> {
+            int cmp = Double.compare(
+                    ((Number) b.get("deliveredRevenue")).doubleValue(),
+                    ((Number) a.get("deliveredRevenue")).doubleValue());
+            if (cmp != 0) return cmp;
+            cmp = Double.compare(
+                    ((Number) b.get("paidOrderValue")).doubleValue(),
+                    ((Number) a.get("paidOrderValue")).doubleValue());
+            if (cmp != 0) return cmp;
+            return Long.compare(
+                    ((Number) b.get("orders")).longValue(),
+                    ((Number) a.get("orders")).longValue());
+        });
         return out;
     }
 
@@ -626,6 +659,7 @@ public class MarketingAnalyticsService {
         }
 
         Map<String, OrderAttribution> attrByOrderId = loadAttributionsForOrders(orders);
+        Set<String> seenCheckoutGroups = new HashSet<>();
 
         for (Order o : orders) {
             OrderAttribution oa = attrByOrderId.get(o.getId());
@@ -663,8 +697,22 @@ public class MarketingAnalyticsService {
                 m.refundedValue += o.getFinancialSummary().getRefundedTotal().doubleValue();
             }
             OrderAttribution oa2 = oa;
-            if (oa2 != null) {
-                if (Boolean.TRUE.equals(oa2.getIsReturningCustomer())) m.returningCustomers++;
+            String groupKey = (o.getCheckoutGroupId() != null && !o.getCheckoutGroupId().isBlank())
+                    ? o.getCheckoutGroupId()
+                    : o.getId();
+            if (oa2 != null && seenCheckoutGroups.add(groupKey)) {
+                boolean hasPriorOtherCheckout = o.getCustomerId() != null
+                        && o.getCheckoutGroupId() != null
+                        && !o.getCheckoutGroupId().isBlank()
+                        && Boolean.TRUE.equals(oa2.getIsReturningCustomer())
+                        && orders.stream().anyMatch(other ->
+                                o.getCustomerId().equals(other.getCustomerId())
+                                        && other.getCheckoutGroupId() != null
+                                        && !other.getCheckoutGroupId().equals(o.getCheckoutGroupId()));
+                boolean isReturning = (o.getCheckoutGroupId() != null && !o.getCheckoutGroupId().isBlank())
+                        ? (Boolean.TRUE.equals(oa2.getIsReturningCustomer()) && hasPriorOtherCheckout)
+                        : Boolean.TRUE.equals(oa2.getIsReturningCustomer());
+                if (isReturning) m.returningCustomers++;
                 else m.firstTimeCustomers++;
             }
         }
@@ -846,7 +894,11 @@ public class MarketingAnalyticsService {
         Map<String, Object> toMap() {
             double convRate = visitors > 0 ? (totalOrders * 100.0) / visitors : 0.0;
             double leadToOrder = enquiries > 0 ? (totalOrders * 100.0) / enquiries : 0.0;
-            double aov = deliveredOrders > 0 ? deliveredRevenue / deliveredOrders : 0.0;
+            double aov = deliveredOrders > 0
+                    ? deliveredRevenue / deliveredOrders
+                    : (paidOrders > 0
+                            ? paidOrderValue / paidOrders
+                            : (totalOrders > 0 ? createdOrderValue / totalOrders : 0.0));
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("visitors", visitors);
             m.put("enquiries", enquiries);
@@ -883,7 +935,11 @@ public class MarketingAnalyticsService {
         ChannelAcc(String channel) { this.channel = channel; }
 
         Map<String, Object> toMap() {
-            double aov = deliveredOrders > 0 ? deliveredRevenue / deliveredOrders : 0.0;
+            double aov = deliveredOrders > 0
+                    ? deliveredRevenue / deliveredOrders
+                    : (paidOrders > 0
+                            ? paidOrderValue / paidOrders
+                            : (orders > 0 ? createdOrderValue / orders : 0.0));
             double convRate = visitors > 0 ? (orders * 100.0) / visitors : 0.0;
             double avgDays = daysSamples > 0 ? (totalDaysToConvert * 1.0) / daysSamples : 0.0;
             Map<String, Object> m = new LinkedHashMap<>();
@@ -920,7 +976,9 @@ public class MarketingAnalyticsService {
         }
 
         Map<String, Object> toMap() {
-            double aov = deliveredOrders > 0 ? deliveredRevenue / deliveredOrders : 0.0;
+            double aov = deliveredOrders > 0
+                    ? deliveredRevenue / deliveredOrders
+                    : (orders > 0 ? createdOrderValue / orders : 0.0);
             double convRate = visitors > 0 ? (orders * 100.0) / visitors : 0.0;
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("utmCampaign", utmCampaign);

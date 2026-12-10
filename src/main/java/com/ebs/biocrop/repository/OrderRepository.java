@@ -23,4 +23,5 @@ public interface OrderRepository extends MongoRepository<Order, String> {
     boolean existsByCustomerIdAndProductIdPurchased(String customerId, String productId, String excludedStatus);
 
     long countByCustomerId(String customerId);
+    boolean existsByCustomerIdAndCheckoutGroupIdNot(String customerId, String checkoutGroupId);
 }
