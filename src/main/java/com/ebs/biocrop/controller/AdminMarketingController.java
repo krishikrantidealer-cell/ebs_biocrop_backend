@@ -261,7 +261,7 @@ public class AdminMarketingController {
                 analyticsService.getLeadAttribution(leadType, leadId, isAdmin)));
     }
 
-    @GetMapping(value = "/export.csv", produces = "text/csv")
+    @GetMapping("/export.csv")
     @PreAuthorize("hasRole('ADMIN') or @permissionGuard.has(authentication, 'MARKETING_EXPORT')")
     @Operation(summary = "Download attributed orders CSV report")
     public ResponseEntity<byte[]> exportCsv(
@@ -292,7 +292,7 @@ public class AdminMarketingController {
                 .body(bytes);
     }
 
-    @GetMapping(value = "/export/channels.csv", produces = "text/csv")
+    @GetMapping("/export/channels.csv")
     @PreAuthorize("hasRole('ADMIN') or @permissionGuard.has(authentication, 'MARKETING_EXPORT')")
     @Operation(summary = "Download channel performance CSV report")
     public ResponseEntity<byte[]> exportChannelsCsv(
@@ -308,7 +308,7 @@ public class AdminMarketingController {
                 .body(csv.getBytes(StandardCharsets.UTF_8));
     }
 
-    @GetMapping(value = "/export/campaigns.csv", produces = "text/csv")
+    @GetMapping("/export/campaigns.csv")
     @PreAuthorize("hasRole('ADMIN') or @permissionGuard.has(authentication, 'MARKETING_EXPORT')")
     @Operation(summary = "Download campaign performance CSV report")
     public ResponseEntity<byte[]> exportCampaignsCsv(
