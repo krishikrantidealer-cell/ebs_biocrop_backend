@@ -150,9 +150,24 @@ public class AttributionPersistenceService {
         oa.setOrderAt(orderAt);
         oa.setDaysToConvert(daysToConvert);
         if (customer != null) {
-            boolean returning = (order.getCheckoutGroupId() != null && !order.getCheckoutGroupId().isBlank())
-                    ? orderRepository.existsByCustomerIdAndCheckoutGroupIdNot(customer.getId(), order.getCheckoutGroupId())
-                    : orderRepository.countByCustomerId(customer.getId()) > 1;
+            String rawGroup = order.getCheckoutGroupId();
+            String baseGroup = (rawGroup != null && !rawGroup.isBlank())
+                    ? rawGroup.replaceFirst("-S\\d+$", "")
+                    : null;
+            boolean returning;
+            if (baseGroup != null) {
+                returning = orderRepository.findByCustomerId(
+                                customer.getId(),
+                                org.springframework.data.domain.PageRequest.of(0, 50))
+                        .getContent().stream()
+                        .anyMatch(other -> {
+                            String og = other.getCheckoutGroupId();
+                            String ob = (og != null && !og.isBlank()) ? og.replaceFirst("-S\\d+$", "") : null;
+                            return ob != null ? !ob.equals(baseGroup) : !other.getId().equals(order.getId());
+                        });
+            } else {
+                returning = orderRepository.countByCustomerId(customer.getId()) > 1;
+            }
             oa.setIsReturningCustomer(returning);
         }
 

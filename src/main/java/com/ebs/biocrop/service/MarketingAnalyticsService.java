@@ -697,19 +697,22 @@ public class MarketingAnalyticsService {
                 m.refundedValue += o.getFinancialSummary().getRefundedTotal().doubleValue();
             }
             OrderAttribution oa2 = oa;
-            String groupKey = (o.getCheckoutGroupId() != null && !o.getCheckoutGroupId().isBlank())
-                    ? o.getCheckoutGroupId()
+            String rawGroup = o.getCheckoutGroupId();
+            String baseGroup = (rawGroup != null && !rawGroup.isBlank())
+                    ? rawGroup.replaceFirst("-S\\d+$", "")
                     : o.getId();
-            if (oa2 != null && seenCheckoutGroups.add(groupKey)) {
+            if (oa2 != null && seenCheckoutGroups.add(baseGroup)) {
                 boolean hasPriorOtherCheckout = o.getCustomerId() != null
-                        && o.getCheckoutGroupId() != null
-                        && !o.getCheckoutGroupId().isBlank()
+                        && rawGroup != null
+                        && !rawGroup.isBlank()
                         && Boolean.TRUE.equals(oa2.getIsReturningCustomer())
-                        && orders.stream().anyMatch(other ->
-                                o.getCustomerId().equals(other.getCustomerId())
-                                        && other.getCheckoutGroupId() != null
-                                        && !other.getCheckoutGroupId().equals(o.getCheckoutGroupId()));
-                boolean isReturning = (o.getCheckoutGroupId() != null && !o.getCheckoutGroupId().isBlank())
+                        && orders.stream().anyMatch(other -> {
+                            if (!o.getCustomerId().equals(other.getCustomerId())) return false;
+                            String og = other.getCheckoutGroupId();
+                            String ob = (og != null && !og.isBlank()) ? og.replaceFirst("-S\\d+$", "") : other.getId();
+                            return !ob.equals(baseGroup);
+                        });
+                boolean isReturning = (rawGroup != null && !rawGroup.isBlank())
                         ? (Boolean.TRUE.equals(oa2.getIsReturningCustomer()) && hasPriorOtherCheckout)
                         : Boolean.TRUE.equals(oa2.getIsReturningCustomer());
                 if (isReturning) m.returningCustomers++;
