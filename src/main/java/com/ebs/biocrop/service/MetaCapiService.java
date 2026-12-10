@@ -27,7 +27,7 @@ public class MetaCapiService {
     private final ObjectMapper objectMapper;
     private final RestClient restClient = RestClient.create();
 
-    @Value("${app.meta.pixel-id:${META_PIXEL_ID:1618725316676589}}")
+    @Value("${app.meta.pixel-id:${META_PIXEL_ID:29141587538874409}}")
     private String pixelId;
 
     @Value("${app.meta.capi-access-token:${META_CAPI_ACCESS_TOKEN:}}")
