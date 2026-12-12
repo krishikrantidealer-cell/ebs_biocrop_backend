@@ -15,6 +15,7 @@ import com.ebs.biocrop.repository.CategoryRepository;
 import com.ebs.biocrop.repository.UserRepository;
 import com.ebs.biocrop.service.GcsImageStorageService;
 import com.ebs.biocrop.service.ProductCatalogService;
+import com.ebs.biocrop.service.ProductLandingPageRenderer;
 import com.ebs.biocrop.service.RedisJsonCache;
 import com.ebs.biocrop.service.SellerShopNameLookup;
 import com.fasterxml.jackson.databind.JavaType;
@@ -48,6 +49,7 @@ public class ProductController {
     private final RedisJsonCache redisCache;
     private final SellerShopNameLookup sellerNames;
     private final UserRepository userRepository;
+    private final ObjectMapper objectMapper;
     private final TypeFactory typeFactory;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -64,6 +66,7 @@ public class ProductController {
         this.redisCache = redisCache;
         this.sellerNames = sellerNames;
         this.userRepository = userRepository;
+        this.objectMapper = objectMapper;
         this.typeFactory = objectMapper.getTypeFactory();
     }
 
@@ -547,23 +550,11 @@ public class ProductController {
                         + "]}";
                 jsonLd.append("{\"@context\":\"https://schema.org\",\"@graph\":[").append(prodLd).append(",").append(breadcrumbLd).append("]}");
 
-                bodyHtml.append("<h1>").append(escapeXml(dto.title())).append("</h1>")
-                        .append("<p><strong>Brand:</strong> ").append(escapeXml(brand)).append("</p>");
-                if (dto.technicalName() != null && !dto.technicalName().isBlank()) {
-                    bodyHtml.append("<p><strong>Technical Composition:</strong> ").append(escapeXml(dto.technicalName())).append("</p>");
-                }
-                if (dto.variants() != null && !dto.variants().isEmpty()) {
-                    bodyHtml.append("<h2>Available Pack Sizes</h2><ul>");
-                    for (PublicProductResponse.PublicVariant v : dto.variants()) {
-                        String pack = (v.label() != null && !v.label().isBlank())
-                                ? v.label()
-                                : (v.packSize() != null ? v.packSize().toString() : "Pack");
-                        double vPrice = v.displayRate() != null ? v.displayRate() : 0.0;
-                        bodyHtml.append("<li>").append(escapeXml(pack)).append(" — ₹").append(Math.round(vPrice)).append("</li>");
-                    }
-                    bodyHtml.append("</ul>");
-                }
-                bodyHtml.append("<p>").append(escapeXml(rawDesc)).append("</p>");
+                String fullHtml = ProductLandingPageRenderer.render(dto, canonical, jsonLd.toString(), objectMapper);
+                return ResponseEntity.ok()
+                        .contentType(MediaType.parseMediaType("text/html; charset=UTF-8"))
+                        .cacheControl(CacheControl.maxAge(Duration.ofMinutes(5)).cachePublic())
+                        .body(fullHtml);
             } catch (Exception ignored) {}
         } else if (cleanPath.startsWith("/blog/") && blogRepository != null) {
             final String blogCanonical = canonical;
