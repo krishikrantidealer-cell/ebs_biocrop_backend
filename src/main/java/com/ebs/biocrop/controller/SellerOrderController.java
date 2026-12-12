@@ -111,7 +111,7 @@ public class SellerOrderController {
             throw new AppException("Shiprocket service is unavailable",
                     org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE);
         }
-        Order updated = shiprocketOrderService.bookShipmentAndAssignAwb(seller.getId(), orderId);
+        Order updated = shiprocketOrderService.bookShipmentAndAssignAwb(seller.getId(), orderId, fulfillmentId);
         return ResponseEntity.ok(ApiResponse.ok("Shipment booked and AWB assigned via Shiprocket",
                 OrderResponse.forSeller(updated, seller.getId())));
     }

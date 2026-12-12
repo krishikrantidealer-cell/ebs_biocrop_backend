@@ -429,6 +429,10 @@ public class CheckoutController {
             }
 
             return ResponseEntity.ok(Map.of("status", "ok"));
+        } catch (org.springframework.dao.DataAccessException ex) {
+            log.warn("Transient DB conflict/error processing Razorpay webhook payload (triggering retry): {}", ex.getMessage());
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body(Map.of("status", "retry", "message", "Transient persistence conflict; please retry"));
         } catch (Exception e) {
             log.error("Error processing Razorpay webhook payload: {}", e.getMessage(), e);
             return ResponseEntity.ok(Map.of("status", "error", "message", "Internal processing note logged"));

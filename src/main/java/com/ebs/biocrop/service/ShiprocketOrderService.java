@@ -167,6 +167,11 @@ public class ShiprocketOrderService {
 
     /** Explicitly books shipment & assigns AWB in Shiprocket ("Ready to Ship"). */
     public Order bookShipmentAndAssignAwb(String actorId, String orderId) {
+        return bookShipmentAndAssignAwb(actorId, orderId, null);
+    }
+
+    /** Books shipment & assigns AWB for a specific fulfillment, enforcing seller ownership when fulfillmentId is provided. */
+    public Order bookShipmentAndAssignAwb(String actorId, String orderId, String fulfillmentId) {
         if (!isConfigured()) {
             throw new AppException("Shiprocket is not configured", HttpStatus.SERVICE_UNAVAILABLE);
         }
@@ -176,7 +181,19 @@ public class ShiprocketOrderService {
             throw new AppException("Cannot ship a cancelled order", HttpStatus.CONFLICT);
         }
 
-        Order.SellerFulfillment fulfillment = ensurePrimaryFulfillment(order);
+        Order.SellerFulfillment fulfillment;
+        if (hasText(fulfillmentId)) {
+            fulfillment = (order.getSellerFulfillments() == null ? List.<Order.SellerFulfillment>of() : order.getSellerFulfillments())
+                    .stream()
+                    .filter(sf -> fulfillmentId.equals(sf.getId()))
+                    .findFirst()
+                    .orElseThrow(() -> new ResourceNotFoundException("SellerFulfillment", "id", fulfillmentId));
+            if (hasText(actorId) && !actorId.equals(fulfillment.getSellerId())) {
+                throw new AppException("You do not have permission to book shipment for this fulfillment", HttpStatus.FORBIDDEN);
+            }
+        } else {
+            fulfillment = ensurePrimaryFulfillment(order);
+        }
         Order.Shipment shipment = ensurePrimaryShipment(fulfillment);
         if (hasText(shipment.getTrackingNumber())) {
             return order;
@@ -513,15 +530,8 @@ public class ShiprocketOrderService {
                 item.setItemStatus(OrderStatus.CANCELLED.name());
             }
         }
-        if (Boolean.TRUE.equals(order.getStockReserved()) && order.getItems() != null) {
-            for (OrderItem item : order.getItems()) {
-                if (hasText(item.getProductId()) && hasText(item.getVariantId())
-                        && item.getQuantity() != null && item.getQuantity() > 0) {
-                    Query q = Query.query(Criteria.where("_id").is(item.getProductId())
-                            .and("variants._id").is(item.getVariantId()));
-                    mongoTemplate.updateFirst(q, new Update().inc("variants.$.stock", item.getQuantity()), Product.class);
-                }
-            }
+        boolean shouldReleaseStock = Boolean.TRUE.equals(order.getStockReserved()) && order.getItems() != null;
+        if (shouldReleaseStock) {
             order.setStockReserved(false);
         }
         order.setCancelledAt(LocalDateTime.now());
@@ -533,6 +543,18 @@ public class ShiprocketOrderService {
         order.getStatusHistory().add(evt);
         order.setUpdatedAt(LocalDateTime.now());
         Order saved = orderRepository.save(order);
+        if (shouldReleaseStock) {
+            for (OrderItem item : saved.getItems()) {
+                if (hasText(item.getProductId()) && hasText(item.getVariantId())
+                        && item.getQuantity() != null && item.getQuantity() > 0) {
+                    Query q = Query.query(Criteria.where("_id").is(item.getProductId())
+                            .and("variants._id").is(item.getVariantId()));
+                    mongoTemplate.updateFirst(q,
+                            new Update().inc("variants.$.stock", item.getQuantity()).set("isAvailable", true).inc("version", 1),
+                            Product.class);
+                }
+            }
+        }
         broadcastOrderUpdate(saved, "ORDER_CANCELLED");
         return saved;
     }
@@ -562,13 +584,6 @@ public class ShiprocketOrderService {
         if (Boolean.TRUE.equals(shipment.getRtoRestocked())) {
             return order;
         }
-        for (OrderItem item : order.getItems()) {
-            if (hasText(item.getProductId()) && hasText(item.getVariantId()) && item.getQuantity() != null && item.getQuantity() > 0) {
-                Query q = Query.query(Criteria.where("_id").is(item.getProductId())
-                        .and("variants._id").is(item.getVariantId()));
-                mongoTemplate.updateFirst(q, new Update().inc("variants.$.stock", item.getQuantity()), Product.class);
-            }
-        }
         shipment.setRtoRestocked(true);
         shipment.setRtoRestockedAt(LocalDateTime.now());
         order.setOverallStatus(OrderStatus.RTO_DELIVERED.name());
@@ -581,6 +596,15 @@ public class ShiprocketOrderService {
         order.getStatusHistory().add(evt);
         order.setUpdatedAt(LocalDateTime.now());
         Order saved = orderRepository.save(order);
+        for (OrderItem item : saved.getItems()) {
+            if (hasText(item.getProductId()) && hasText(item.getVariantId()) && item.getQuantity() != null && item.getQuantity() > 0) {
+                Query q = Query.query(Criteria.where("_id").is(item.getProductId())
+                        .and("variants._id").is(item.getVariantId()));
+                mongoTemplate.updateFirst(q,
+                        new Update().inc("variants.$.stock", item.getQuantity()).set("isAvailable", true).inc("version", 1),
+                        Product.class);
+            }
+        }
         broadcastOrderUpdate(saved, "RTO_RESTOCKED");
         return saved;
     }
@@ -639,9 +663,17 @@ public class ShiprocketOrderService {
         payload.put("orderNumber", order.getOrderNumber());
         payload.put("overallStatus", order.getOverallStatus());
         payload.put("updatedAt", order.getUpdatedAt() != null ? order.getUpdatedAt().toString() : LocalDateTime.now().toString());
-        webSocketService.broadcast("orders:update", payload);
+        webSocketService.sendToRole("ROLE_ADMIN", "orders:update", payload);
+        webSocketService.sendToRole("ROLE_SALES_AGENT", "orders:update", payload);
         if (hasText(order.getCustomerId())) {
             webSocketService.sendToUser(order.getCustomerId(), "orders:update", payload);
+        }
+        if (order.getSellerFulfillments() != null) {
+            for (Order.SellerFulfillment sf : order.getSellerFulfillments()) {
+                if (sf != null && hasText(sf.getSellerId())) {
+                    webSocketService.sendToUser(sf.getSellerId(), "orders:update", payload);
+                }
+            }
         }
     }
 

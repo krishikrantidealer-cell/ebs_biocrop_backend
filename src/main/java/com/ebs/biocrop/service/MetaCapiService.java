@@ -159,15 +159,25 @@ public class MetaCapiService {
         deliveryLogRepository.save(entry);
     }
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private MongoScheduledLockService scheduledLockService;
+
     @Scheduled(fixedDelayString = "${app.meta.capi-retry-interval-ms:300000}")
     public void retryFailedDeliveries() {
         if (accessToken == null || accessToken.isBlank()) return;
-        List<ConversionDeliveryLog> failed = deliveryLogRepository
-                .findByStatusAndAttemptsLessThanAndNextRetryAtBefore("FAILED", 5, Instant.now());
-        for (ConversionDeliveryLog item : failed) {
-            if ("META_CAPI".equalsIgnoreCase(item.getTarget())) {
-                retryLogEntry(item);
+        Runnable job = () -> {
+            List<ConversionDeliveryLog> failed = deliveryLogRepository
+                    .findByStatusAndAttemptsLessThanAndNextRetryAtBefore("FAILED", 5, Instant.now());
+            for (ConversionDeliveryLog item : failed) {
+                if ("META_CAPI".equalsIgnoreCase(item.getTarget())) {
+                    retryLogEntry(item);
+                }
             }
+        };
+        if (scheduledLockService != null) {
+            scheduledLockService.runWithLock("meta_capi_retry_sweep", java.time.Duration.ofMinutes(4), job);
+        } else {
+            job.run();
         }
     }
 

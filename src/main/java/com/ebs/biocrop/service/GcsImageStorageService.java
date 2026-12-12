@@ -32,7 +32,7 @@ public class GcsImageStorageService {
      * 7-day validity) so repeat list calls sign nothing.
      */
     private static final long SIGNED_URL_CACHE_TTL_MS = TimeUnit.HOURS.toMillis(12);
-    private static final long SIGNING_COOLDOWN_MS = TimeUnit.MINUTES.toMillis(30);
+    private static final long SIGNING_COOLDOWN_MS = TimeUnit.MINUTES.toMillis(1);
     private static final int SIGNED_URL_CACHE_MAX = 50_000;
     private record CachedSignedUrl(String url, long expiresAtMs) { }
     private final ConcurrentHashMap<String, CachedSignedUrl> signedUrlCache = new ConcurrentHashMap<>();
@@ -53,9 +53,9 @@ public class GcsImageStorageService {
             resolvedUrl = storage.signUrl(BlobInfo.newBuilder(bucketName, objectName).build(), 7, TimeUnit.DAYS,
                     Storage.SignUrlOption.withV4Signature()).toString();
         } catch (Exception ex) {
-            // Avoid repeating remote IAM signBlob failures on every catalog item
+            // Short cooldown on transient IAM signBlob errors; never poison the 12h cache with an unsigned URL
             signingDisabledUntilMs = now + SIGNING_COOLDOWN_MS;
-            resolvedUrl = fallbackUrl;
+            return fallbackUrl;
         }
         if (signedUrlCache.size() >= SIGNED_URL_CACHE_MAX) {
             signedUrlCache.entrySet().removeIf(e -> e.getValue().expiresAtMs() <= now);

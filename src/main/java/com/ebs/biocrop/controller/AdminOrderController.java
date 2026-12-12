@@ -102,6 +102,7 @@ public class AdminOrderController {
 
     // Cancel a pending order; also cancels it in Shiprocket if present.
     @PostMapping("/{orderId}/cancel")
+    @PreAuthorize("@permissionGuard.has(authentication, 'ORDERS_MANAGE')")
     @Operation(summary = "Cancel an eligible pending order")
     public ResponseEntity<ApiResponse<OrderResponse>> cancelOrder(
             @AuthenticationPrincipal CustomUserDetails admin,
@@ -115,6 +116,7 @@ public class AdminOrderController {
     }
 
     @PostMapping("/{orderId}/confirm")
+    @PreAuthorize("@permissionGuard.has(authentication, 'ORDERS_MANAGE')")
     @Operation(summary = "Confirm a PENDING order and create it in Shiprocket New orders")
     public ResponseEntity<ApiResponse<OrderResponse>> confirmOrder(
             @AuthenticationPrincipal CustomUserDetails admin,
@@ -125,6 +127,7 @@ public class AdminOrderController {
     }
 
     @PostMapping({"/{orderId}/shipment/shiprocket", "/{orderId}/shipment"})
+    @PreAuthorize("@permissionGuard.has(authentication, 'ORDERS_MANAGE')")
     @Operation(summary = "Book shipment & assign AWB in Shiprocket (Ready to Ship)")
     public ResponseEntity<ApiResponse<OrderResponse>> pushShiprocketShipment(
             @AuthenticationPrincipal CustomUserDetails admin,
@@ -154,6 +157,7 @@ public class AdminOrderController {
     }
 
     @PostMapping("/{orderId}/sync-tracking")
+    @PreAuthorize("@permissionGuard.has(authentication, 'ORDERS_MANAGE')")
     @Operation(summary = "Refresh live tracking & RTO status from Shiprocket")
     public ResponseEntity<ApiResponse<OrderResponse>> syncShiprocketTracking(
             @AuthenticationPrincipal CustomUserDetails admin,
@@ -164,6 +168,7 @@ public class AdminOrderController {
     }
 
     @PostMapping("/{orderId}/rto/restock")
+    @PreAuthorize("@permissionGuard.has(authentication, 'ORDERS_MANAGE')")
     @Operation(summary = "Verify RTO return receipt and restock returned item quantities into inventory")
     public ResponseEntity<ApiResponse<OrderResponse>> restockRtoOrder(
             @AuthenticationPrincipal CustomUserDetails admin,
@@ -175,6 +180,7 @@ public class AdminOrderController {
 
     // Create one checkout order for a customer from their cart.
     @PostMapping("/customers/{customerId}/create")
+    @PreAuthorize("@permissionGuard.hasAny(authentication, 'ORDERS_CREATE', 'ORDERS_MANAGE')")
     @Operation(summary = "Create one order from a customer's cart using 10% advance and remaining COD")
     public ResponseEntity<ApiResponse<OrderResponse>> createOrdersForCustomer(
             @AuthenticationPrincipal CustomUserDetails admin,

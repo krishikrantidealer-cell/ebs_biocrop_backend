@@ -243,6 +243,14 @@ public class OrderLifecycleServiceImpl implements OrderLifecycleService {
         if (order.getPayment() == null) {
             order.setPayment(new OrderPaymentDetails());
         }
+        if (order.getPayment().getRefunds() == null) order.getPayment().setRefunds(new ArrayList<>());
+        if (refundId != null && !refundId.isBlank()) {
+            boolean alreadyRecorded = order.getPayment().getRefunds().stream()
+                    .anyMatch(existing -> existing != null && refundId.equals(existing.getRefundId()));
+            if (alreadyRecorded) {
+                return order;
+            }
+        }
         LocalDateTime now = LocalDateTime.now();
         BigDecimal refund = refundAmount != null ? refundAmount : BigDecimal.ZERO;
         Order.Refund refundRecord = new Order.Refund();
@@ -251,7 +259,6 @@ public class OrderLifecycleServiceImpl implements OrderLifecycleService {
         refundRecord.setReason(reason != null ? reason : "GATEWAY_REFUND");
         refundRecord.setStatus("COMPLETED");
         refundRecord.setOccurredAt(now);
-        if (order.getPayment().getRefunds() == null) order.getPayment().setRefunds(new ArrayList<>());
         order.getPayment().getRefunds().add(refundRecord);
 
         order.getPayment().setStatus(PaymentStatus.REFUNDED.name());
@@ -895,16 +902,23 @@ public class OrderLifecycleServiceImpl implements OrderLifecycleService {
         for (OrderItem item : items) {
             Query query = Query.query(Criteria.where("_id").is(item.getProductId()).and("variants._id").is(item.getVariantId()));
             Product updated = mongoTemplate.findAndModify(query,
-                    new Update().inc("variants.$.stock", item.getQuantity()).inc("version", 1),
+                    new Update().inc("variants.$.stock", item.getQuantity()).set("isAvailable", true).inc("version", 1),
                     FindAndModifyOptions.options().returnNew(true), Product.class);
             if (updated == null) throw new AppException("Could not safely release reserved stock for item " + item.getItemOrderId(), HttpStatus.CONFLICT);
         }
         if (!items.isEmpty()) redisCache.invalidateRegionAfterCommit("public-products");
     }
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ebs.biocrop.service.MongoScheduledLockService scheduledLockService;
+
     @Scheduled(fixedDelayString = "${app.orders.lifecycle-sweep-interval-ms:60000}")
     @Transactional
     public void processExpiredSellerResponseWindows() {
+        if (scheduledLockService != null && !scheduledLockService.tryAcquire("order_seller_window_sweep", java.time.Duration.ofSeconds(55))) {
+            return;
+        }
+        try {
         LocalDateTime now = LocalDateTime.now();
         Query query = Query.query(Criteria.where("sellerFulfillments").elemMatch(
                 Criteria.where("status").in("AWAITING_SELLER_RESPONSE", OrderStatus.CONFIRMED.name()).and("responseDeadlineAt").lte(now)))
@@ -955,11 +969,20 @@ public class OrderLifecycleServiceImpl implements OrderLifecycleService {
                 orders.save(order);
             }
         }
+        } finally {
+            if (scheduledLockService != null) {
+                scheduledLockService.release("order_seller_window_sweep");
+            }
+        }
     }
 
     @Scheduled(fixedDelayString = "${app.orders.lifecycle-sweep-interval-ms:60000}")
     @Transactional
     public void continueOrdersAfterExpiredCustomerDecisionWindows() {
+        if (scheduledLockService != null && !scheduledLockService.tryAcquire("order_customer_decision_sweep", java.time.Duration.ofSeconds(55))) {
+            return;
+        }
+        try {
         LocalDateTime now = LocalDateTime.now();
         Query query = Query.query(Criteria.where("customerDecisionWindows").elemMatch(
                 Criteria.where("status").is("OPEN").and("deadlineAt").lte(now))).limit(100);
@@ -985,12 +1008,21 @@ public class OrderLifecycleServiceImpl implements OrderLifecycleService {
                 orders.save(order);
             }
         }
+        } finally {
+            if (scheduledLockService != null) {
+                scheduledLockService.release("order_customer_decision_sweep");
+            }
+        }
     }
 
     /** Flags accepted/packed groups for admin review when the dispatch deadline passes without carrier handover. */
     @Scheduled(fixedDelayString = "${app.orders.lifecycle-sweep-interval-ms:60000}")
     @Transactional
     public void flagExpiredDispatchSlaForAdminReview() {
+        if (scheduledLockService != null && !scheduledLockService.tryAcquire("order_dispatch_sla_sweep", java.time.Duration.ofSeconds(55))) {
+            return;
+        }
+        try {
         LocalDateTime now = LocalDateTime.now();
         Query query = Query.query(Criteria.where("sellerFulfillments").elemMatch(
                 Criteria.where("status").in("ACCEPTED", "PACKED").and("dispatchSlaDeadlineAt").lte(now)))
@@ -1017,6 +1049,11 @@ public class OrderLifecycleServiceImpl implements OrderLifecycleService {
             if (changed) {
                 order.setUpdatedAt(now);
                 orders.save(order);
+            }
+        }
+        } finally {
+            if (scheduledLockService != null) {
+                scheduledLockService.release("order_dispatch_sla_sweep");
             }
         }
     }

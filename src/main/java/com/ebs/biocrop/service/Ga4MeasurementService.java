@@ -167,15 +167,25 @@ public class Ga4MeasurementService {
         deliveryLogRepository.save(logEntry);
     }
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private MongoScheduledLockService scheduledLockService;
+
     @Scheduled(fixedDelayString = "${app.ga4.retry-interval-ms:300000}")
     public void retryFailedDeliveries() {
         if (measurementId == null || measurementId.isBlank() || apiSecret == null || apiSecret.isBlank()) return;
-        List<ConversionDeliveryLog> failed = deliveryLogRepository
-                .findByStatusAndAttemptsLessThanAndNextRetryAtBefore("FAILED", 5, Instant.now());
-        for (ConversionDeliveryLog item : failed) {
-            if ("GA4_MP".equalsIgnoreCase(item.getTarget())) {
-                retryLogEntry(item);
+        Runnable job = () -> {
+            List<ConversionDeliveryLog> failed = deliveryLogRepository
+                    .findByStatusAndAttemptsLessThanAndNextRetryAtBefore("FAILED", 5, Instant.now());
+            for (ConversionDeliveryLog item : failed) {
+                if ("GA4_MP".equalsIgnoreCase(item.getTarget())) {
+                    retryLogEntry(item);
+                }
             }
+        };
+        if (scheduledLockService != null) {
+            scheduledLockService.runWithLock("ga4_mp_retry_sweep", java.time.Duration.ofMinutes(4), job);
+        } else {
+            job.run();
         }
     }
 

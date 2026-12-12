@@ -730,13 +730,6 @@ public class AdminProductServiceImpl implements AdminProductService {
             }
             if (product != null) {
                 String actualId = product.getId();
-                if (product.getProductImages() != null && product.getSellerId() != null) {
-                    for (ProductImage image : product.getProductImages()) {
-                        try {
-                            imageStorage.deleteImageVariants(sellerFolder(product), actualId, image);
-                        } catch (Exception ignored) {}
-                    }
-                }
                 if (product.getVariants() != null) {
                     product.getVariants().stream()
                             .map(ProductVariant::getId)
@@ -748,6 +741,13 @@ public class AdminProductServiceImpl implements AdminProductService {
                 } catch (Exception ignored) {}
 
                 products.delete(product);
+                if (product.getProductImages() != null) {
+                    for (ProductImage image : product.getProductImages()) {
+                        try {
+                            imageStorage.deleteImageVariants(sellerFolder(product), actualId, image);
+                        } catch (Exception ignored) {}
+                    }
+                }
                 deletedIds.add(actualId);
                 webSocketService.broadcast("products:delete", Map.of(
                         "productId", actualId,

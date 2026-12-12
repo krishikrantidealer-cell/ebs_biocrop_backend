@@ -123,6 +123,7 @@ public class AdminProductController {
 
     // Create a new product listing for an existing seller (JSON payload, no images)
     @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
+    @PreAuthorize("@permissionGuard.has(authentication, 'CATALOG_MANAGE')")
     @Operation(summary = "Create a product listing for an existing seller (JSON)")
     public ResponseEntity<ApiResponse<ProductManagementResponse>> createProduct(@AuthenticationPrincipal CustomUserDetails admin,
             @Valid @RequestBody AdminProductWriteRequest request) {
@@ -132,6 +133,7 @@ public class AdminProductController {
 
     // Create a new product listing with optional product images in one request (Multipart form-data)
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("@permissionGuard.has(authentication, 'CATALOG_MANAGE')")
     @Operation(summary = "Create a product listing with product images in one request (Multipart)",
                description = "Accepts product payload under 'product' or 'data' part (JSON string) and 1 to 6 image files under 'files' or 'images'.")
     public ResponseEntity<ApiResponse<ProductManagementResponse>> createProductMultipart(
@@ -155,6 +157,7 @@ public class AdminProductController {
 
     // Unified Product Details Update (handles both complete details update and partial field updates)
     @PatchMapping("/{productId}")
+    @PreAuthorize("@permissionGuard.has(authentication, 'CATALOG_MANAGE')")
     @Operation(summary = "Update product details (full or partial)",
                description = "Single unified API to update product details. Supports updating all fields (complete update) or any single field / subset of fields (partial update).")
     public ResponseEntity<ApiResponse<ProductManagementResponse>> updateProduct(
@@ -167,6 +170,7 @@ public class AdminProductController {
 
     // Add a new variant to an existing product
     @PostMapping("/{productId}/variants")
+    @PreAuthorize("@permissionGuard.has(authentication, 'CATALOG_MANAGE')")
     @Operation(summary = "Add a variant to a product")
     public ResponseEntity<ApiResponse<ProductManagementResponse>> createProductVariant(
             @AuthenticationPrincipal CustomUserDetails admin, @PathVariable String productId,
@@ -178,6 +182,7 @@ public class AdminProductController {
 
     // Update an existing variant of a product
     @PutMapping("/{productId}/variants/{variantId}")
+    @PreAuthorize("@permissionGuard.has(authentication, 'CATALOG_MANAGE')")
     @Operation(summary = "Replace one product variant")
     public ResponseEntity<ApiResponse<ProductManagementResponse>> updateProductVariant(
             @AuthenticationPrincipal CustomUserDetails admin, @PathVariable String productId, @PathVariable String variantId,
@@ -189,6 +194,7 @@ public class AdminProductController {
 
     // Partially update an existing variant of a product
     @PatchMapping("/{productId}/variants/{variantId}")
+    @PreAuthorize("@permissionGuard.has(authentication, 'CATALOG_MANAGE')")
     @Operation(summary = "Partially update one product variant")
     public ResponseEntity<ApiResponse<ProductManagementResponse>> patchProductVariant(
             @AuthenticationPrincipal CustomUserDetails admin, @PathVariable String productId, @PathVariable String variantId,
@@ -200,6 +206,7 @@ public class AdminProductController {
 
     // Set or unset a variant as the default for a product
     @PatchMapping("/{productId}/variants/{variantId}/default")
+    @PreAuthorize("@permissionGuard.has(authentication, 'CATALOG_MANAGE')")
     @Operation(summary = "Set a product variant as default or non-default")
     public ResponseEntity<ApiResponse<ProductManagementResponse>> setDefaultVariant(
             @AuthenticationPrincipal CustomUserDetails admin,
@@ -215,6 +222,7 @@ public class AdminProductController {
 
     // Delete an existing variant of a product
     @DeleteMapping("/{productId}/variants/{variantId}")
+    @PreAuthorize("@permissionGuard.has(authentication, 'CATALOG_MANAGE')")
     @Operation(summary = "Remove one product variant")
     public ResponseEntity<ApiResponse<ProductManagementResponse>> deleteProductVariant(
             @AuthenticationPrincipal CustomUserDetails admin, @PathVariable String productId, @PathVariable String variantId) {
@@ -225,6 +233,7 @@ public class AdminProductController {
 
     // Soft-delete a product listing
     @DeleteMapping("/{productId}")
+    @PreAuthorize("@permissionGuard.has(authentication, 'CATALOG_MANAGE')")
     public ResponseEntity<ApiResponse<ProductManagementResponse>> softDeleteProduct(@AuthenticationPrincipal CustomUserDetails admin, @PathVariable String productId) {
         rateLimitGuard.enforce("admin-product-write", admin.getId(), 30, Duration.ofMinutes(1));
         return ResponseEntity.ok(ApiResponse.ok("Product deactivated", managementResponse(products.softDelete(productId))));
@@ -232,6 +241,7 @@ public class AdminProductController {
 
     // Restore a soft-deleted product listing for review
     @PatchMapping("/{productId}/restore")
+    @PreAuthorize("@permissionGuard.has(authentication, 'CATALOG_MANAGE')")
     public ResponseEntity<ApiResponse<ProductManagementResponse>> restoreProduct(@AuthenticationPrincipal CustomUserDetails admin, @PathVariable String productId) {
         rateLimitGuard.enforce("admin-product-write", admin.getId(), 30, Duration.ofMinutes(1));
         return ResponseEntity.ok(ApiResponse.ok("Product restored for review", managementResponse(products.restore(productId))));
@@ -239,6 +249,7 @@ public class AdminProductController {
 
     // Permanently delete one or more products (unified single & bulk endpoint)
     @DeleteMapping("/permanent")
+    @PreAuthorize("@permissionGuard.has(authentication, 'CATALOG_MANAGE')")
     @Operation(summary = "Permanently delete one or more products",
                description = "Pass one product ID to delete a single product, or multiple IDs to delete in bulk.")
     public ResponseEntity<ApiResponse<CountedListResponse<String>>> permanentlyDeleteProducts(
@@ -251,6 +262,7 @@ public class AdminProductController {
 
     // Permanently delete a single product listing (delegates to unified handler)
     @DeleteMapping("/{productId}/permanent")
+    @PreAuthorize("@permissionGuard.has(authentication, 'CATALOG_MANAGE')")
     @Operation(summary = "Permanently delete a product listing")
     public ResponseEntity<ApiResponse<String>> permanentlyDeleteProduct(@AuthenticationPrincipal CustomUserDetails admin, @PathVariable String productId) {
         rateLimitGuard.enforce("admin-product-permanent-delete", admin.getId(), 30, Duration.ofMinutes(1));
@@ -260,6 +272,7 @@ public class AdminProductController {
 
     // Approve or reject a seller product listing
     @PatchMapping("/{productId}/review")
+    @PreAuthorize("@permissionGuard.has(authentication, 'CATALOG_MANAGE')")
     @Operation(summary = "Approve or reject a seller product listing")
     public ResponseEntity<ApiResponse<ProductManagementResponse>> reviewProduct(
             @AuthenticationPrincipal CustomUserDetails admin,
@@ -273,6 +286,7 @@ public class AdminProductController {
 
     // Set product availability (in stock or out of stock)
     @PatchMapping("/{productId}/availability")
+    @PreAuthorize("@permissionGuard.has(authentication, 'CATALOG_MANAGE')")
     @Operation(summary = "Set product availability")
     public ResponseEntity<ApiResponse<ProductManagementResponse>> updateProductAvailability(
             @AuthenticationPrincipal CustomUserDetails admin,
@@ -287,6 +301,7 @@ public class AdminProductController {
 
     // Set product featured state (featured or not featured)
     @PatchMapping("/{productId}/featured")
+    @PreAuthorize("@permissionGuard.has(authentication, 'CATALOG_MANAGE')")
     @Operation(summary = "Set product featured state")
     public ResponseEntity<ApiResponse<ProductManagementResponse>> updateProductFeaturedStatus(
             @AuthenticationPrincipal CustomUserDetails admin,
@@ -300,6 +315,7 @@ public class AdminProductController {
 
     // Assign or reassign a product to one or more collections and subcollections
     @PutMapping("/{productId}/collections")
+    @PreAuthorize("@permissionGuard.has(authentication, 'CATALOG_MANAGE')")
     @Operation(summary = "Replace a product's collection and subcollection assignments")
     public ResponseEntity<ApiResponse<ProductManagementResponse>> updateProductCollections(
             @AuthenticationPrincipal CustomUserDetails admin,
@@ -328,6 +344,7 @@ public class AdminProductController {
     }
 
     // Upload 1 to 6 product images in one batch
+    @PreAuthorize("@permissionGuard.has(authentication, 'CATALOG_MANAGE')")
     @PostMapping(
             value = "/{productId}/images",
             consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -353,6 +370,7 @@ public class AdminProductController {
 
     // delete one or more product images by either a single imageID or multiple imageIDs
     @DeleteMapping("/{productId}/images")
+    @PreAuthorize("@permissionGuard.has(authentication, 'CATALOG_MANAGE')")
     @Operation(summary = "Delete one or more product images", description = "Pass one image ID for a single deletion or multiple IDs for a batch deletion.")
     public ResponseEntity<ApiResponse<CountedListResponse<String>>> deleteProductImages(
             @AuthenticationPrincipal CustomUserDetails admin,

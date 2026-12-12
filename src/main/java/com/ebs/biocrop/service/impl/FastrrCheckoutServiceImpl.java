@@ -476,6 +476,7 @@ public class FastrrCheckoutServiceImpl implements FastrrCheckoutService {
 
         boolean multiSeller = entriesBySeller.size() > 1;
         List<Order> savedOrders = new ArrayList<>();
+        List<Order> newlyInsertedOrders = new ArrayList<>();
         int sellerIdx = 1;
 
         for (Map.Entry<String, List<ResolvedCartEntry>> sellerEntry : entriesBySeller.entrySet()) {
@@ -677,8 +678,7 @@ public class FastrrCheckoutServiceImpl implements FastrrCheckoutService {
                 Order concurrent = mongoTemplate.findOne(
                         Query.query(new Criteria().orOperator(
                                 Criteria.where("idempotencyKey").is(sellerIdempotencyKey),
-                                Criteria.where("checkoutGroupId").is(sellerCheckoutGroupId),
-                                Criteria.where("orderNumber").is(orderNumber))),
+                                Criteria.where("checkoutGroupId").is(sellerCheckoutGroupId))),
                         Order.class);
                 if (concurrent != null) {
                     saved = concurrent;
@@ -687,43 +687,65 @@ public class FastrrCheckoutServiceImpl implements FastrrCheckoutService {
                 }
             }
             if (insertedNewOrder) {
-                for (ResolvedCartEntry entry : sellerLines) {
-                    decrementStock(entry.product(), entry.variant(), entry.quantity());
+                List<ResolvedCartEntry> decremented = new ArrayList<>();
+                try {
+                    for (ResolvedCartEntry entry : sellerLines) {
+                        decrementStock(entry.product(), entry.variant(), entry.quantity());
+                        decremented.add(entry);
+                    }
+                } catch (RuntimeException stockEx) {
+                    // Compensate any stock already decremented for this seller and roll back the persisted order
+                    for (ResolvedCartEntry entry : decremented) {
+                        try {
+                            mongoTemplate.updateFirst(
+                                    Query.query(Criteria.where("_id").is(entry.product().getId())
+                                            .and("variants._id").is(entry.variant().getId())),
+                                    new Update().inc("variants.$.stock", entry.quantity()).set("isAvailable", true).inc("version", 1),
+                                    Product.class);
+                        } catch (Exception ignored) {}
+                    }
+                    try {
+                        orderRepository.deleteById(saved.getId());
+                    } catch (Exception ignored) {}
+                    throw stockEx;
                 }
+                newlyInsertedOrders.add(saved);
                 if (attributionPersistenceService != null) {
                     try {
                         attributionPersistenceService.bindOrderAttribution(
                                 saved, null, "fastrr:" + fastrrOrderId, null);
                     } catch (Exception ignored) {}
                 }
+                if (webSocketService != null) {
+                    Map<String, Object> wsPayload = Map.of(
+                            "orderId", saved.getId(),
+                            "orderNumber", saved.getOrderNumber(),
+                            "status", saved.getOverallStatus());
+                    webSocketService.sendToRole("ADMIN", "orders:created", wsPayload);
+                    webSocketService.sendToRole("SALES_AGENT", "orders:created", wsPayload);
+                    if (saved.getCustomerId() != null && !saved.getCustomerId().isBlank()) {
+                        webSocketService.sendToUser(saved.getCustomerId(), "orders:created", wsPayload);
+                    }
+                    if (saved.getSellerFulfillments() != null) {
+                        saved.getSellerFulfillments().stream()
+                                .map(Order.SellerFulfillment::getSellerId)
+                                .filter(id -> id != null && !id.isBlank())
+                                .distinct()
+                                .forEach(sId -> webSocketService.sendToUser(sId, "orders:created", wsPayload));
+                    }
+                }
             }
             savedOrders.add(saved);
-            if (webSocketService != null) {
-                Map<String, Object> wsPayload = Map.of(
-                        "orderId", saved.getId(),
-                        "orderNumber", saved.getOrderNumber(),
-                        "status", saved.getOverallStatus());
-                webSocketService.sendToRole("ADMIN", "orders:created", wsPayload);
-                webSocketService.sendToRole("SALES_AGENT", "orders:created", wsPayload);
-                if (saved.getCustomerId() != null && !saved.getCustomerId().isBlank()) {
-                    webSocketService.sendToUser(saved.getCustomerId(), "orders:created", wsPayload);
-                }
-                if (saved.getSellerFulfillments() != null) {
-                    saved.getSellerFulfillments().stream()
-                            .map(Order.SellerFulfillment::getSellerId)
-                            .filter(id -> id != null && !id.isBlank())
-                            .distinct()
-                            .forEach(sId -> webSocketService.sendToUser(sId, "orders:created", wsPayload));
-                }
-            }
             sellerIdx++;
         }
 
-        if (redisCache != null) {
-            redisCache.invalidateRegion("public-products");
-        }
-        if (shiprocketOrderService != null && shiprocketOrderService.isConfigured()) {
-            shiprocketOrderService.pushNewOrdersAsync(savedOrders);
+        if (!newlyInsertedOrders.isEmpty()) {
+            if (redisCache != null) {
+                redisCache.invalidateRegion("public-products");
+            }
+            if (shiprocketOrderService != null && shiprocketOrderService.isConfigured()) {
+                shiprocketOrderService.pushNewOrdersAsync(newlyInsertedOrders);
+            }
         }
 
         Order primary = savedOrders.getFirst();

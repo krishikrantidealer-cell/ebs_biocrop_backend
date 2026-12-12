@@ -139,9 +139,6 @@ public class SecurityConfig {
         }
         originPatterns.add("http://localhost:*");
         originPatterns.add("http://127.0.0.1:*");
-        originPatterns.add("https://*.run.app");
-        originPatterns.add("https://*.firebaseapp.com");
-        originPatterns.add("https://*.web.app");
         originPatterns.add("https://ebskrishidukaan.com");
         originPatterns.add("https://*.ebskrishidukaan.com");
         configuration.setAllowedOriginPatterns(originPatterns);

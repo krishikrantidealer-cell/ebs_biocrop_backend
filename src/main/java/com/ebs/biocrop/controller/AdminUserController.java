@@ -55,6 +55,7 @@ public class AdminUserController {
     }
 
     @PostMapping(value = "/sellers/upload-logo", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("@permissionGuard.hasAny(authentication, 'USERS_CUSTOMERS_MANAGE', 'USERS_SELLERS_MANAGE')")
     @Operation(summary = "Upload a seller shop logo image returning public URL")
     public ResponseEntity<ApiResponse<java.util.Map<String, String>>> uploadSellerLogo(
             @AuthenticationPrincipal CustomUserDetails admin,
@@ -86,6 +87,7 @@ public class AdminUserController {
     }
 
     @PostMapping("/customers")
+    @PreAuthorize("@permissionGuard.hasAny(authentication, 'USERS_CUSTOMERS_MANAGE', 'ORDERS_CREATE')")
     @Operation(summary = "Admin creates a customer account")
     public ResponseEntity<ApiResponse<AdminUserResponse>> createCustomer(
             @AuthenticationPrincipal CustomUserDetails admin,
@@ -94,6 +96,7 @@ public class AdminUserController {
     }
 
     @PostMapping("/sellers")
+    @PreAuthorize("@permissionGuard.hasAny(authentication, 'USERS_CUSTOMERS_MANAGE', 'USERS_SELLERS_MANAGE')")
     @Operation(summary = "Admin creates a seller account")
     public ResponseEntity<ApiResponse<AdminUserResponse>> createSeller(
             @AuthenticationPrincipal CustomUserDetails admin,
@@ -109,6 +112,7 @@ public class AdminUserController {
     }
 
     @PatchMapping("/{userId}")
+    @PreAuthorize("@permissionGuard.hasAny(authentication, 'USERS_CUSTOMERS_MANAGE', 'USERS_SELLERS_MANAGE')")
     @Operation(summary = "Update an admin-managed customer or seller profile")
     public ResponseEntity<ApiResponse<AdminUserResponse>> updateManagedUser(
             @AuthenticationPrincipal CustomUserDetails admin,
@@ -119,6 +123,7 @@ public class AdminUserController {
     }
 
     @PutMapping("/{userId}")
+    @PreAuthorize("@permissionGuard.hasAny(authentication, 'USERS_CUSTOMERS_MANAGE', 'USERS_SELLERS_MANAGE')")
     @Operation(summary = "Replace an admin-managed customer or seller profile")
     public ResponseEntity<ApiResponse<AdminUserResponse>> replaceManagedUser(
             @AuthenticationPrincipal CustomUserDetails admin,
@@ -156,6 +161,7 @@ public class AdminUserController {
 
     // Block or unblock a user.
     @PatchMapping("/{userId}/block")
+    @PreAuthorize("@permissionGuard.hasAny(authentication, 'USERS_CUSTOMERS_MANAGE', 'USERS_SELLERS_MANAGE')")
     @Operation(summary = "Block or unblock a user", description = "Send {\"blocked\": true} to block or false to unblock.")
     public ResponseEntity<ApiResponse<AdminUserResponse>> updateUserBlockedStatus(
             @AuthenticationPrincipal CustomUserDetails admin,
@@ -169,6 +175,7 @@ public class AdminUserController {
 
     // Soft-delete or restore one or more users.
     @PatchMapping({"/{userId}/deletion", "/deletion"})
+    @PreAuthorize("@permissionGuard.hasAny(authentication, 'USERS_CUSTOMERS_MANAGE', 'USERS_SELLERS_MANAGE')")
     @Operation(summary = "Soft-delete or restore one or more users",
                description = "Send {\"deleted\": true} to soft-delete or false to restore. Use the existing userId path for one user or send a 'userIds' array in the request body for multiple users.")
     public ResponseEntity<ApiResponse<Object>> updateUserDeletedStatus(
@@ -194,6 +201,7 @@ public class AdminUserController {
 
     // Assign a role to an admin-managed user.
     @PatchMapping("/{userId}/role")
+    @PreAuthorize("hasRole('ADMIN')")
     @Operation(summary = "Validate an admin-managed user's role", description = "Roles are immutable after account creation. Sending the current role is idempotent; changing it returns 409 to protect role-specific data and relationships.")
     public ResponseEntity<ApiResponse<UserRoleAssignmentResponse>> updateUserRole(
             @AuthenticationPrincipal CustomUserDetails admin,
@@ -206,6 +214,7 @@ public class AdminUserController {
 
     // Permanently delete one or more previously deactivated users
     @DeleteMapping({"/{userId}/permanent", "/permanent", "/{userId}"})
+    @PreAuthorize("hasRole('ADMIN')")
     @Operation(summary = "Permanently delete one or more users",
                description = "Use the existing userId path for one user, or /permanent with {\"userIds\":[...],\"confirm\":true} to delete multiple users directly. The account must be deactivated first.")
     public ResponseEntity<ApiResponse<PermanentDeleteUsersResponse>> permanentlyDeleteUsers(

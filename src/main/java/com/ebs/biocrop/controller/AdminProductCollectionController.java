@@ -89,6 +89,7 @@ public class AdminProductCollectionController {
 
     // Create a new collection
     @PostMapping
+    @PreAuthorize("@permissionGuard.has(authentication, 'CATALOG_MANAGE')")
     @Operation(summary = "Create a merchandising collection")
     public ResponseEntity<ApiResponse<CollectionResponse>> createCollection(
             @AuthenticationPrincipal CustomUserDetails admin,
@@ -100,6 +101,7 @@ public class AdminProductCollectionController {
 
     // Replace an existing collection
     @PutMapping("/{collectionId}")
+    @PreAuthorize("@permissionGuard.has(authentication, 'CATALOG_MANAGE')")
     @Operation(summary = "Replace a collection", description = "Omitted optional fields reset to defaults; omitted subCollections clears the subcollection list.")
     public ResponseEntity<ApiResponse<CollectionResponse>> updateCollection(
             @AuthenticationPrincipal CustomUserDetails admin,
@@ -111,6 +113,7 @@ public class AdminProductCollectionController {
 
     // Partially update an existing collection
     @PatchMapping("/{collectionId}")
+    @PreAuthorize("@permissionGuard.has(authentication, 'CATALOG_MANAGE')")
     @Operation(summary = "Partially update a collection", description = "Only supplied fields change; an empty subCollections list removes all subcollections.")
     public ResponseEntity<ApiResponse<CollectionResponse>> patchCollection(
             @AuthenticationPrincipal CustomUserDetails admin,
@@ -122,6 +125,7 @@ public class AdminProductCollectionController {
 
     // Add a subcollection to an existing collection
     @PostMapping("/{collectionId}/subcollections")
+    @PreAuthorize("@permissionGuard.has(authentication, 'CATALOG_MANAGE')")
     @Operation(summary = "Add a subcollection to an existing collection")
     public ResponseEntity<ApiResponse<CollectionResponse>> addSubCollection(
             @AuthenticationPrincipal CustomUserDetails admin,
@@ -134,6 +138,7 @@ public class AdminProductCollectionController {
 
     // Upload an image for a collection
     @PostMapping(value = "/{collectionId}/image", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("@permissionGuard.has(authentication, 'CATALOG_MANAGE')")
     @Operation(summary = "Upload or replace a collection image")
     public ResponseEntity<ApiResponse<CollectionResponse>> uploadCollectionImage(
             @AuthenticationPrincipal CustomUserDetails admin,
@@ -145,6 +150,7 @@ public class AdminProductCollectionController {
 
     // Delete a collection image
     @DeleteMapping("/{collectionId}/image")
+    @PreAuthorize("@permissionGuard.has(authentication, 'CATALOG_MANAGE')")
     @Operation(summary = "Delete a collection image")
     public ResponseEntity<ApiResponse<CollectionResponse>> deleteCollectionImage(
             @AuthenticationPrincipal CustomUserDetails admin,
@@ -155,6 +161,7 @@ public class AdminProductCollectionController {
 
     // Upload an image for a subcollection
     @PostMapping(value = "/{collectionId}/subcollections/{subCollectionId}/image", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("@permissionGuard.has(authentication, 'CATALOG_MANAGE')")
     @Operation(summary = "Upload or replace a subcollection image")
     public ResponseEntity<ApiResponse<CollectionResponse>> uploadSubCollectionImage(
             @AuthenticationPrincipal CustomUserDetails admin,
@@ -167,6 +174,7 @@ public class AdminProductCollectionController {
 
     // Delete a subcollection image
     @DeleteMapping("/{collectionId}/subcollections/{subCollectionId}/image")
+    @PreAuthorize("@permissionGuard.has(authentication, 'CATALOG_MANAGE')")
     @Operation(summary = "Delete a subcollection image")
     public ResponseEntity<ApiResponse<CollectionResponse>> deleteSubCollectionImage(
             @AuthenticationPrincipal CustomUserDetails admin,
@@ -229,6 +237,7 @@ public class AdminProductCollectionController {
 
     // Upload a general image for collections (e.g. while creating)
     @PostMapping(value = "/upload-image", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("@permissionGuard.has(authentication, 'CATALOG_MANAGE')")
     @Operation(summary = "Upload general collection/subcollection image returning URL")
     public ResponseEntity<ApiResponse<java.util.Map<String, String>>> uploadGeneralCollectionImage(
             @AuthenticationPrincipal CustomUserDetails admin,
@@ -240,6 +249,7 @@ public class AdminProductCollectionController {
 
     // Permanently delete a single collection or multiple collections (unified single & bulk endpoint)
     @DeleteMapping({"", "/permanent", "/{collectionId}", "/{collectionId}/permanent"})
+    @PreAuthorize("@permissionGuard.has(authentication, 'CATALOG_MANAGE')")
     @Operation(summary = "Permanently delete one or more collections",
                description = "Delete a single collection via path or body, or delete multiple collections via body with collectionIds.")
     public ResponseEntity<ApiResponse<CountedListResponse<String>>> permanentlyDeleteCollections(
@@ -258,6 +268,7 @@ public class AdminProductCollectionController {
 
     // Permanently delete a subcollection
     @DeleteMapping("/{collectionId}/subcollections/{subCollectionId}")
+    @PreAuthorize("@permissionGuard.has(authentication, 'CATALOG_MANAGE')")
     @Operation(summary = "Delete one subcollection and remove its product assignments")
     public ResponseEntity<ApiResponse<CountedListResponse<String>>> deleteSubCollection(
             @AuthenticationPrincipal CustomUserDetails admin,
@@ -270,6 +281,7 @@ public class AdminProductCollectionController {
 
     // Permanently delete multiple subcollections
     @DeleteMapping("/{collectionId}/subcollections")
+    @PreAuthorize("@permissionGuard.has(authentication, 'CATALOG_MANAGE')")
     @Operation(summary = "Delete one or more subcollections and remove their product assignments")
     public ResponseEntity<ApiResponse<CountedListResponse<String>>> deleteSubCollections(
             @AuthenticationPrincipal CustomUserDetails admin,

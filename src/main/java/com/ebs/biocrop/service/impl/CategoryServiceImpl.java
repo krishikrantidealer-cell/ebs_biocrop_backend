@@ -109,6 +109,7 @@ public class CategoryServiceImpl implements CategoryService {
         Category updated = new Category();
         apply(request, updated, current);
         updated.setId(current.getId());
+        updated.setVersion(current.getVersion());
         updated.setCreatedAt(current.getCreatedAt());
         updated.setUpdatedAt(Instant.now());
         Category saved = categories.save(updated);

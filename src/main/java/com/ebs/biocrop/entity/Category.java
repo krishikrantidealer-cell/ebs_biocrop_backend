@@ -39,6 +39,8 @@ public class Category {
     private String cataloguePdf;
     private String categoryImageUri;
     private String bannerTitle;
+    @org.springframework.data.annotation.Version
+    private Integer version;
 
     public Category() {
         this.createdAt = Instant.now();
@@ -77,4 +79,6 @@ public class Category {
     public void setCategoryImageUri(String categoryImageUri) { this.categoryImageUri = categoryImageUri; }
     public String getBannerTitle() { return bannerTitle; }  
     public void setBannerTitle(String bannerTitle) { this.bannerTitle = bannerTitle; }
+    public Integer getVersion() { return version; }
+    public void setVersion(Integer version) { this.version = version; }
 }

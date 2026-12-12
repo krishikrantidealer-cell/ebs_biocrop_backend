@@ -50,6 +50,8 @@ public class DomainCollectionIndexInitializer implements ApplicationRunner {
                 .unique().named("uniq_cart_user"));
         ensure("carts", "cart_item_product_idx", Map.of("items.productId", 1),
                 new Index().on("items.productId", Sort.Direction.ASC).named("cart_item_product_idx"));
+        ensure("carts", "cart_item_variant_idx", Map.of("items.variantId", 1),
+                new Index().on("items.variantId", Sort.Direction.ASC).named("cart_item_variant_idx"));
         ensure("wishlists", "uniq_wishlist_user", Map.of("user", 1), new Index().on("user", Sort.Direction.ASC)
                 .unique().named("uniq_wishlist_user"));
         ensure("wishlists", "wishlist_variant_ids_idx", Map.of("variantIds", 1), new Index().on("variantIds", Sort.Direction.ASC).named("wishlist_variant_ids_idx"));
@@ -110,6 +112,11 @@ public class DomainCollectionIndexInitializer implements ApplicationRunner {
         ensure("products", "product_title_idx",
                 Map.of("title", 1),
                 new Index().on("title", Sort.Direction.ASC).named("product_title_idx"));
+        ensure("products", "product_display_order_idx",
+                Map.of("status", 1, "isDeleted", 1, "displayOrder", 1, "title", 1),
+                new Index().on("status", Sort.Direction.ASC).on("isDeleted", Sort.Direction.ASC)
+                        .on("displayOrder", Sort.Direction.ASC).on("title", Sort.Direction.ASC)
+                        .named("product_display_order_idx"));
 
         if (!mongoTemplate.collectionExists("orders")) {
             try {
@@ -157,6 +164,21 @@ public class DomainCollectionIndexInitializer implements ApplicationRunner {
                         .on("sellerFulfillments.dispatchSlaDeadlineAt", Sort.Direction.ASC)
                         .named("order_fulfillment_dispatch_sla_idx"));
 
+        ensure("orders", "order_placed_at_idx", Map.of("placedAt", -1),
+                new Index().on("placedAt", Sort.Direction.DESC).named("order_placed_at_idx"));
+        ensure("reviews", "review_product_status_created_idx",
+                Map.of("productId", 1, "status", 1, "createdAt", -1),
+                new Index().on("productId", Sort.Direction.ASC).on("status", Sort.Direction.ASC)
+                        .on("createdAt", Sort.Direction.DESC).named("review_product_status_created_idx"));
+        ensure("reviews", "review_seller_created_idx",
+                Map.of("sellerId", 1, "createdAt", -1),
+                new Index().on("sellerId", Sort.Direction.ASC).on("createdAt", Sort.Direction.DESC)
+                        .named("review_seller_created_idx"));
+        ensure("reviews", "review_customer_product_idx",
+                Map.of("productId", 1, "customerId", 1),
+                new Index().on("productId", Sort.Direction.ASC).on("customerId", Sort.Direction.ASC)
+                        .named("review_customer_product_idx"));
+
         ensureAttributionIndexes();
     }
 
@@ -179,6 +201,8 @@ public class DomainCollectionIndexInitializer implements ApplicationRunner {
                 new Index().on("orderId", Sort.Direction.ASC).unique().named("uniq_order_attr_order_id"));
         ensure("order_attributions", "idx_order_attr_channel_date", Map.of("channel", 1, "orderAt", -1),
                 new Index().on("channel", Sort.Direction.ASC).on("orderAt", Sort.Direction.DESC).named("idx_order_attr_channel_date"));
+        ensure("order_attributions", "idx_order_attr_order_at", Map.of("orderAt", -1),
+                new Index().on("orderAt", Sort.Direction.DESC).named("idx_order_attr_order_at"));
         ensure("order_attributions", "idx_order_attr_lt_campaign_date", Map.of("lastTouch.utmCampaign", 1, "orderAt", -1),
                 new Index().on("lastTouch.utmCampaign", Sort.Direction.ASC).on("orderAt", Sort.Direction.DESC).named("idx_order_attr_lt_campaign_date"));
         ensure("order_attributions", "idx_order_attr_retention", Map.of("piiRedactedAt", 1, "createdAt", 1),
@@ -188,6 +212,8 @@ public class DomainCollectionIndexInitializer implements ApplicationRunner {
                 new Index().on("leadType", Sort.Direction.ASC).on("leadId", Sort.Direction.ASC).named("idx_lead_attr_type_id"));
         ensure("lead_attributions", "idx_lead_attr_channel_date", Map.of("channel", 1, "convertedAt", -1),
                 new Index().on("channel", Sort.Direction.ASC).on("convertedAt", Sort.Direction.DESC).named("idx_lead_attr_channel_date"));
+        ensure("lead_attributions", "idx_lead_attr_converted_at", Map.of("convertedAt", -1),
+                new Index().on("convertedAt", Sort.Direction.DESC).named("idx_lead_attr_converted_at"));
 
         ensure("checkout_pending_attributions", "uniq_pending_attr_lookup", Map.of("lookupKey", 1),
                 new Index().on("lookupKey", Sort.Direction.ASC).unique().named("uniq_pending_attr_lookup"));
@@ -198,6 +224,8 @@ public class DomainCollectionIndexInitializer implements ApplicationRunner {
                 new Index().on("sessionId", Sort.Direction.ASC).unique().named("uniq_mkt_session_id"));
         ensure("marketing_sessions", "idx_mkt_session_channel_date", Map.of("channel", 1, "visitedAt", -1),
                 new Index().on("channel", Sort.Direction.ASC).on("visitedAt", Sort.Direction.DESC).named("idx_mkt_session_channel_date"));
+        ensure("marketing_sessions", "idx_mkt_session_visited_at", Map.of("visitedAt", -1),
+                new Index().on("visitedAt", Sort.Direction.DESC).named("idx_mkt_session_visited_at"));
         ensure("marketing_sessions", "idx_mkt_session_last_seen", Map.of("lastSeenAt", -1),
                 new Index().on("lastSeenAt", Sort.Direction.DESC).named("idx_mkt_session_last_seen"));
         ensure("marketing_sessions", "ttl_mkt_session_expires", Map.of("expiresAt", 1),

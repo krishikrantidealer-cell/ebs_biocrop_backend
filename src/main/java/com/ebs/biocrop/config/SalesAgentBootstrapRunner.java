@@ -5,6 +5,7 @@ import com.ebs.biocrop.entity.enums.UserRole;
 import com.ebs.biocrop.repository.UserRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.data.mongodb.core.MongoTemplate;
@@ -25,23 +26,31 @@ public class SalesAgentBootstrapRunner implements ApplicationRunner {
 
     private static final Logger log = LoggerFactory.getLogger(SalesAgentBootstrapRunner.class);
     private static final String TEMP_EMAIL = "sales@ebskrishidukaan.com";
-    private static final String TEMP_PASSWORD = "SalesTemp@2026";
 
     private final MongoTemplate mongoTemplate;
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
+    private final boolean enabled;
+    private final String bootstrapPassword;
 
     public SalesAgentBootstrapRunner(
             MongoTemplate mongoTemplate,
             UserRepository userRepository,
-            PasswordEncoder passwordEncoder) {
+            PasswordEncoder passwordEncoder,
+            @Value("${app.bootstrap.sales-agent.enabled:false}") boolean enabled,
+            @Value("${app.bootstrap.sales-agent.password:}") String bootstrapPassword) {
         this.mongoTemplate = mongoTemplate;
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
+        this.enabled = enabled;
+        this.bootstrapPassword = bootstrapPassword;
     }
 
     @Override
     public void run(ApplicationArguments args) {
+        if (!enabled || bootstrapPassword == null || bootstrapPassword.isBlank()) {
+            return;
+        }
         boolean anySalesAgentExists = mongoTemplate.exists(
                 Query.query(Criteria.where("role").is(UserRole.ROLE_SALES_AGENT.name())
                         .and("isDeleted").ne(true)),
@@ -61,7 +70,7 @@ public class SalesAgentBootstrapRunner implements ApplicationRunner {
         agent.setEmail(TEMP_EMAIL);
         agent.setFirstName("Sales");
         agent.setLastName("Agent");
-        agent.setPasswordHash(passwordEncoder.encode(TEMP_PASSWORD));
+        agent.setPasswordHash(passwordEncoder.encode(bootstrapPassword));
         agent.setPermissions(Set.of(
                 "DASHBOARD_VIEW",
                 "ORDERS_VIEW",
