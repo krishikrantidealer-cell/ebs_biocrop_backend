@@ -4,10 +4,13 @@ import com.ebs.biocrop.common.pagination.PageRequestSupport;
 import com.ebs.biocrop.dto.response.ApiResponse;
 import com.ebs.biocrop.dto.response.PagedResponse;
 import com.ebs.biocrop.dto.response.PublicProductResponse;
+import com.ebs.biocrop.entity.Blog;
 import com.ebs.biocrop.entity.Category;
 import com.ebs.biocrop.entity.Product;
 import com.ebs.biocrop.entity.User;
+import com.ebs.biocrop.entity.enums.BlogStatus;
 import com.ebs.biocrop.entity.enums.UserRole;
+import com.ebs.biocrop.repository.BlogRepository;
 import com.ebs.biocrop.repository.CategoryRepository;
 import com.ebs.biocrop.repository.UserRepository;
 import com.ebs.biocrop.service.GcsImageStorageService;
@@ -49,6 +52,9 @@ public class ProductController {
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private CategoryRepository categoryRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private BlogRepository blogRepository;
 
     public ProductController(ProductCatalogService productCatalog, GcsImageStorageService imageStorage,
                              RedisJsonCache redisCache, SellerShopNameLookup sellerNames,
@@ -206,7 +212,13 @@ public class ProductController {
         }
         for (PublicProductResponse p : allProducts) {
             if (p.id() == null || p.id().isBlank()) continue;
-            appendSitemapUrl(xml, "https://ebskrishidukaan.com/product/" + escapeXml(p.id()), "daily", "0.9");
+            appendSitemapUrl(xml, "https://ebskrishidukaan.com" + escapeXml(productSeoPath(p.title(), p.id())), "daily", "0.9");
+        }
+        if (blogRepository != null) {
+            for (Blog blog : blogRepository.findByStatusAndDeletedAtIsNullOrderByPublishedAtDesc(BlogStatus.PUBLISHED)) {
+                if (blog.getSlug() == null || blog.getSlug().isBlank()) continue;
+                appendSitemapUrl(xml, "https://ebskrishidukaan.com/blog/" + escapeXml(blog.getSlug()), "weekly", "0.75");
+            }
         }
         xml.append("</urlset>\n");
         return ResponseEntity.ok()
@@ -422,7 +434,8 @@ public class ProductController {
             sb.append("## Popular Agricultural Products\n");
             for (PublicProductResponse p : mapped.content()) {
                 if (p.id() == null || p.title() == null) continue;
-                sb.append("- [").append(p.title()).append("](https://ebskrishidukaan.com/product/").append(p.id()).append(")");
+                sb.append("- [").append(p.title()).append("](https://ebskrishidukaan.com")
+                        .append(productSeoPath(p.title(), p.id())).append(")");
                 if (p.brandName() != null && !p.brandName().isBlank()) {
                     sb.append(" by ").append(p.brandName());
                 }
@@ -457,13 +470,16 @@ public class ProductController {
         StringBuilder jsonLd = new StringBuilder();
 
         if (cleanPath.startsWith("/product/")) {
-            String prodId = cleanPath.substring("/product/".length()).split("/")[0].trim();
+            String rawSeg = cleanPath.substring("/product/".length()).split("/")[0].trim();
+            java.util.regex.Matcher hexMatcher = java.util.regex.Pattern.compile("([a-fA-F0-9]{24})$").matcher(rawSeg);
+            String prodId = hexMatcher.find() ? hexMatcher.group(1) : rawSeg;
             try {
                 Product product = productCatalog.getPublic(prodId);
                 String sellerName = (product.getSellerId() != null && !product.getSellerId().isBlank())
                         ? sellerNames.findCurrentShopNames(List.of(product.getSellerId())).get(product.getSellerId())
                         : null;
                 PublicProductResponse dto = PublicProductResponse.from(product, sellerName, imageStorage);
+                canonical = "https://ebskrishidukaan.com" + productSeoPath(dto.title(), dto.id());
                 title = (dto.title() != null ? dto.title() : "Product") + " | EBS Krishi Dukaan";
                 String rawDesc = dto.description() != null && !dto.description().isBlank()
                         ? dto.description().replaceAll("<[^>]+>", " ").replaceAll("\\s+", " ").trim()
@@ -476,28 +492,91 @@ public class ProductController {
                     if (cand != null && !cand.isBlank()) ogImage = cand;
                 }
                 ogType = "product";
-                double price = (dto.variants() != null && !dto.variants().isEmpty() && dto.variants().get(0).displayRate() != null)
-                        ? dto.variants().get(0).displayRate() : 0.0;
-                String availability = Boolean.TRUE.equals(dto.isAvailable()) ? "https://schema.org/InStock" : "https://schema.org/OutOfStock";
                 String brand = dto.brandName() != null && !dto.brandName().isBlank() ? dto.brandName() : "Essential BioCrop Science";
+                String availability = Boolean.TRUE.equals(dto.isAvailable()) ? "https://schema.org/InStock" : "https://schema.org/OutOfStock";
 
-                jsonLd.append("{\"@context\":\"https://schema.org\",\"@type\":\"Product\",")
+                double lowPrice = Double.MAX_VALUE;
+                double highPrice = 0.0;
+                int offerCount = 0;
+                if (dto.variants() != null) {
+                    for (PublicProductResponse.PublicVariant v : dto.variants()) {
+                        if (v.displayRate() != null && v.displayRate() > 0) {
+                            lowPrice = Math.min(lowPrice, v.displayRate());
+                            highPrice = Math.max(highPrice, v.displayRate());
+                            offerCount++;
+                        }
+                    }
+                }
+                if (offerCount == 0) {
+                    lowPrice = 0.0;
+                    highPrice = 0.0;
+                }
+
+                StringBuilder prodLd = new StringBuilder();
+                prodLd.append("{\"@type\":\"Product\",")
                         .append("\"name\":\"").append(escapeJson(dto.title())).append("\",")
                         .append("\"description\":\"").append(escapeJson(rawDesc)).append("\",")
-                        .append("\"image\":[\"").append(escapeJson(ogImage)).append("\"],")
-                        .append("\"brand\":{\"@type\":\"Brand\",\"name\":\"").append(escapeJson(brand)).append("\"},")
-                        .append("\"offers\":{\"@type\":\"Offer\",\"url\":\"").append(escapeJson(canonical)).append("\",")
-                        .append("\"priceCurrency\":\"INR\",\"price\":\"").append(String.format(Locale.ROOT, "%.2f", price)).append("\",")
-                        .append("\"availability\":\"").append(availability).append("\",\"areaServed\":\"IN\"}}");
+                        .append("\"image\":[\"").append(escapeJson(ogImage)).append("\"],");
+                if (dto.sku() != null && !dto.sku().isBlank()) {
+                    prodLd.append("\"sku\":\"").append(escapeJson(dto.sku())).append("\",");
+                }
+                prodLd.append("\"brand\":{\"@type\":\"Brand\",\"name\":\"").append(escapeJson(brand)).append("\"},");
+                if (dto.averageRating() != null && dto.averageRating() > 0
+                        && dto.totalReviews() != null && dto.totalReviews() > 0) {
+                    prodLd.append("\"aggregateRating\":{\"@type\":\"AggregateRating\",")
+                            .append("\"ratingValue\":\"").append(String.format(Locale.ROOT, "%.1f", dto.averageRating())).append("\",")
+                            .append("\"reviewCount\":").append(dto.totalReviews()).append("},");
+                }
+                if (offerCount > 1) {
+                    prodLd.append("\"offers\":{\"@type\":\"AggregateOffer\",\"url\":\"").append(escapeJson(canonical)).append("\",")
+                            .append("\"priceCurrency\":\"INR\",")
+                            .append("\"lowPrice\":\"").append(String.format(Locale.ROOT, "%.2f", lowPrice)).append("\",")
+                            .append("\"highPrice\":\"").append(String.format(Locale.ROOT, "%.2f", highPrice)).append("\",")
+                            .append("\"offerCount\":").append(offerCount).append(",")
+                            .append("\"availability\":\"").append(availability).append("\"}");
+                } else {
+                    prodLd.append("\"offers\":{\"@type\":\"Offer\",\"url\":\"").append(escapeJson(canonical)).append("\",")
+                            .append("\"priceCurrency\":\"INR\",\"price\":\"").append(String.format(Locale.ROOT, "%.2f", lowPrice)).append("\",")
+                            .append("\"availability\":\"").append(availability).append("\",\"areaServed\":\"IN\"}");
+                }
+                prodLd.append("}");
+
+                String breadcrumbLd = "{\"@type\":\"BreadcrumbList\",\"itemListElement\":["
+                        + "{\"@type\":\"ListItem\",\"position\":1,\"name\":\"Home\",\"item\":\"https://ebskrishidukaan.com/\"},"
+                        + "{\"@type\":\"ListItem\",\"position\":2,\"name\":\"" + escapeJson(dto.title()) + "\",\"item\":\"" + escapeJson(canonical) + "\"}"
+                        + "]}";
+                jsonLd.append("{\"@context\":\"https://schema.org\",\"@graph\":[").append(prodLd).append(",").append(breadcrumbLd).append("]}");
 
                 bodyHtml.append("<h1>").append(escapeXml(dto.title())).append("</h1>")
                         .append("<p><strong>Brand:</strong> ").append(escapeXml(brand)).append("</p>");
                 if (dto.technicalName() != null && !dto.technicalName().isBlank()) {
                     bodyHtml.append("<p><strong>Technical Composition:</strong> ").append(escapeXml(dto.technicalName())).append("</p>");
                 }
-                bodyHtml.append("<p><strong>Price:</strong> ₹").append(Math.round(price)).append("</p>")
-                        .append("<p>").append(escapeXml(rawDesc)).append("</p>");
+                if (dto.variants() != null && !dto.variants().isEmpty()) {
+                    bodyHtml.append("<h2>Available Pack Sizes</h2><ul>");
+                    for (PublicProductResponse.PublicVariant v : dto.variants()) {
+                        String pack = (v.label() != null && !v.label().isBlank())
+                                ? v.label()
+                                : (v.packSize() != null ? v.packSize().toString() : "Pack");
+                        double vPrice = v.displayRate() != null ? v.displayRate() : 0.0;
+                        bodyHtml.append("<li>").append(escapeXml(pack)).append(" — ₹").append(Math.round(vPrice)).append("</li>");
+                    }
+                    bodyHtml.append("</ul>");
+                }
+                bodyHtml.append("<p>").append(escapeXml(rawDesc)).append("</p>");
             } catch (Exception ignored) {}
+        } else if (cleanPath.startsWith("/blog/") && blogRepository != null) {
+            final String blogCanonical = canonical;
+            String slug = cleanPath.substring("/blog/".length()).split("/")[0].trim();
+            blogRepository.findBySlugAndStatusAndDeletedAtIsNull(slug, BlogStatus.PUBLISHED).ifPresent(blog -> {
+                String bTitle = blog.getTitle() != null ? blog.getTitle() : "Blog";
+                String bDesc = blog.getExcerpt() != null && !blog.getExcerpt().isBlank() ? blog.getExcerpt() : bTitle;
+                bodyHtml.append("<h1>").append(escapeXml(bTitle)).append("</h1><p>").append(escapeXml(bDesc)).append("</p>");
+                jsonLd.append("{\"@context\":\"https://schema.org\",\"@type\":\"BlogPosting\",")
+                        .append("\"headline\":\"").append(escapeJson(bTitle)).append("\",")
+                        .append("\"description\":\"").append(escapeJson(bDesc)).append("\",")
+                        .append("\"url\":\"").append(escapeJson(blogCanonical)).append("\"}");
+            });
         } else if (cleanPath.startsWith("/category/")) {
             String[] segs = cleanPath.substring("/category/".length()).split("/");
             String catSlug = segs.length > 0 ? segs[0].trim() : "";
@@ -548,6 +627,20 @@ public class ProductController {
                 .contentType(MediaType.parseMediaType("text/html; charset=UTF-8"))
                 .cacheControl(CacheControl.maxAge(Duration.ofMinutes(10)).cachePublic())
                 .body(html.toString());
+    }
+
+    private static String productSeoPath(String title, String id) {
+        if (id == null || id.isBlank()) return "/";
+        if (title == null || title.isBlank()) return "/product/" + id;
+        String slug = title.trim().toLowerCase(Locale.ROOT)
+                .replace("&", "and")
+                .replaceAll("[^a-z0-9]+", "-")
+                .replaceAll("^-+|-+$", "");
+        if (slug.isEmpty()) return "/product/" + id;
+        if (slug.length() > 70) {
+            slug = slug.substring(0, 70).replaceAll("-+$", "");
+        }
+        return "/product/" + slug + "-" + id;
     }
 
     private static String escapeJson(String value) {
