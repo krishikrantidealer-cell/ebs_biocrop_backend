@@ -778,13 +778,12 @@ public class AdminProductServiceImpl implements AdminProductService {
             if (lastId != null) pageQuery.addCriteria(Criteria.where("_id").gt(lastId));
             List<com.ebs.biocrop.entity.Wishlist> batch = mongoTemplate.find(pageQuery, com.ebs.biocrop.entity.Wishlist.class);
             if (batch.isEmpty()) break;
-            for (com.ebs.biocrop.entity.Wishlist wishlist : batch) {
-                org.springframework.data.mongodb.core.query.Update update = new org.springframework.data.mongodb.core.query.Update()
-                        .pullAll("variantIds", variantIds.toArray()).set("updatedAt", LocalDateTime.now());
-                for (String variantId : variantIds) update.unset("variantProductIds." + variantId);
-                mongoTemplate.updateFirst(Query.query(Criteria.where("_id").is(wishlist.getId())), update, com.ebs.biocrop.entity.Wishlist.class);
-                lastId = wishlist.getId();
-            }
+            List<String> batchIds = batch.stream().map(com.ebs.biocrop.entity.Wishlist::getId).toList();
+            org.springframework.data.mongodb.core.query.Update update = new org.springframework.data.mongodb.core.query.Update()
+                    .pullAll("variantIds", variantIds.toArray()).set("updatedAt", LocalDateTime.now());
+            for (String variantId : variantIds) update.unset("variantProductIds." + variantId);
+            mongoTemplate.updateMulti(Query.query(Criteria.where("_id").in(batchIds)), update, com.ebs.biocrop.entity.Wishlist.class);
+            lastId = batchIds.get(batchIds.size() - 1);
         }
     }
 

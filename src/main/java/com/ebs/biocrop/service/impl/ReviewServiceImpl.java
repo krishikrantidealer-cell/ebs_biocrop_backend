@@ -249,13 +249,20 @@ public class ReviewServiceImpl implements ReviewService {
             page = reviewRepository.findByIsDeletedFalse(pageable);
         }
 
-        // Cache product titles for projection efficiency
+        // Batch-load product titles for projection efficiency (eliminates N+1 queries)
         Map<String, String> productTitleCache = new HashMap<>();
+        List<String> productIds = page.getContent().stream()
+                .map(Review::getProductId)
+                .filter(pid -> pid != null && !pid.isBlank())
+                .distinct()
+                .toList();
+        if (!productIds.isEmpty()) {
+            productRepository.findAllById(productIds)
+                    .forEach(p -> productTitleCache.put(p.getId(), p.getTitle()));
+        }
 
         List<AdminReviewResponse> mapped = page.getContent().stream().map(review -> {
-            String title = productTitleCache.computeIfAbsent(review.getProductId(), pid ->
-                    productRepository.findById(pid).map(Product::getTitle).orElse("Product")
-            );
+            String title = productTitleCache.getOrDefault(review.getProductId(), "Product");
             return AdminReviewResponse.from(review, title);
         }).toList();
 

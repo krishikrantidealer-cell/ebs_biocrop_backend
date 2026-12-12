@@ -380,11 +380,30 @@ public class CartServiceImpl implements CartService {
         BigDecimal totalOriginalPrice = BigDecimal.ZERO;
         BigDecimal totalSalePrice = BigDecimal.ZERO;
 
-        if (cart.getItems() != null) {
+        if (cart.getItems() != null && !cart.getItems().isEmpty()) {
+            List<String> variantIds = cart.getItems().stream()
+                    .map(CartItem::getVariantId)
+                    .filter(id -> id != null && !id.isBlank())
+                    .distinct()
+                    .toList();
+            Map<String, ProductResolution> byVariantId = new java.util.HashMap<>();
+            if (!variantIds.isEmpty()) {
+                for (Product p : productVariantLookup.findProductsContainingVariants(variantIds)) {
+                    if (p.getVariants() == null) continue;
+                    for (ProductVariant v : p.getVariants()) {
+                        if (v != null && v.getId() != null) {
+                            byVariantId.putIfAbsent(v.getId(), new ProductResolution(p, v));
+                        }
+                    }
+                }
+            }
             for (CartItem item : cart.getItems()) {
-                // Real-time stock refresh from database
-             try {
-                ProductResolution res = resolveProductAndVariant(item.getVariantId());
+                // Real-time stock refresh from batched database lookup
+                try {
+                    ProductResolution res = item.getVariantId() != null ? byVariantId.get(item.getVariantId().trim()) : null;
+                    if (res == null) {
+                        res = resolveProductAndVariant(item.getVariantId());
+                    }
                     Double salePrice = effectiveSalePrice(res.variant);
                     item.setPrice(salePrice);
 
